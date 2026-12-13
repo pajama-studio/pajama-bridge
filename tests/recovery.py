@@ -13,10 +13,7 @@ import time
 from integration import Lab
 
 
-def interrupt(lab):
-    data = os.urandom(1024 * 1024)
-    src = lab.root / "中断.bin"
-    src.write_bytes(data)
+def partial_upload(lab, src, data, ident):
     v = json.loads((lab.root / "mac/v1/identity.json").read_bytes())
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_verify_locations(
@@ -24,7 +21,7 @@ def interrupt(lab):
     )
     host, port = lab.address.split(":")
     meta = dict(
-        id="retry",
+        id=ident,
         to="win",
         file=src.name,
         size=len(data),
@@ -42,6 +39,14 @@ def interrupt(lab):
         ).encode()
         + data[:65536]
     )
+    return s
+
+
+def interrupt(lab):
+    data = os.urandom(1024 * 1024)
+    src = lab.root / "中断.bin"
+    src.write_bytes(data)
+    s = partial_upload(lab, src, data, "retry")
     incoming = lab.root / "mac/v1/objects"
     for _ in range(60):
         if list(incoming.glob("*.blob")):
@@ -68,8 +73,46 @@ def interrupt(lab):
     print("PASS killed mid-upload at 65536/1048576 B, orphan recovery and safe retry")
 
 
+def saturated_upload(lab):
+    # A busy server may reset TLS before the sender reads the 429 response.
+    data = os.urandom(1048576)
+    src = lab.root / "合成.bin"
+    src.write_bytes(data)
+    incoming = lab.root / "mac/v1/objects"
+    baseline = len(list(incoming.glob("*.blob")))
+    args = ("send-file", "--id", "burst", "--path", src, "--to", "mac")
+    slots = []
+    try:
+        for i in range(3):
+            slots.append(partial_upload(lab, src, data, f"slow-{i}"))
+        for _ in range(100):
+            if len(list(incoming.glob("*.blob"))) == baseline + len(slots):
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("upload slots not occupied")
+        p = lab.process("win", *args)
+        time.sleep(1.05)
+    finally:
+        for s in slots:
+            s.close()
+    try:
+        stdout, stderr = p.communicate(timeout=30)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.communicate()
+    assert p.returncode == 0 and not stderr, "upload failed after slots reopened"
+    row = json.loads(stdout)
+    assert lab.run("win", *args) == row
+    assert lab.run("mac", "inbox")["messages"] == [row]
+    lab.verify_file("mac", row, data)
+    print("PASS 3 occupied upload slots, TLS retry, one verified 1 MiB attachment")
+
+
 def watch(lab):
-    p = lab.process("win", "watch", "--after", "1", "--timeout", "1", "--sync")
+    cursor = lab.run("win", "history")["next"]
+    p = lab.process("win", "watch", "--after", cursor, "--timeout", "1", "--sync")
     pool = concurrent.futures.ThreadPoolExecutor(1)
     try:
         time.sleep(0.4)
@@ -83,7 +126,7 @@ def watch(lab):
         ]
         assert any(r.get("messages") == [row] for r in reports)
         assert any(len(r.get("sent", [])) == 1 for r in reports)
-        assert len(lab.run("mac", "inbox")["messages"]) == 1
+        assert len(lab.run("mac", "inbox", "--after", cursor)["messages"]) == 1
         lab.run("mac", "revoke", "--name", "win")
         assert p.wait(10) != 0
         assert json.loads(p.stdout.readline())["error"] == "unauthorized"
@@ -105,6 +148,8 @@ if __name__ == "__main__":
                 lab.start()
                 lab.pair("win")
                 interrupt(lab)
+                if lite:
+                    saturated_upload(lab)
                 watch(lab)
             finally:
                 lab.stop()

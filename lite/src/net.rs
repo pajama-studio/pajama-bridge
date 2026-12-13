@@ -270,9 +270,14 @@ pub fn send(v: &Value, m: &Value, mut source: impl Read + Seek) -> R<Value> {
     let pos = source.stream_position().code("read_failed")?;
     for i in 0..=6 {
         source.seek(io::SeekFrom::Start(pos)).code("read_failed")?;
-        match request(v, "send", &header, size, &mut source) {
-            Err("busy" | "network_error") if i < 3 => {
-                std::thread::sleep(Duration::from_millis(80 << i))
+        let mut body = source.by_ref().take(size);
+        match request(v, "send", &header, size, &mut body) {
+            // A full upload queue can close TLS with an unread body before
+            // the client sees HTTP 429. Retry the identical upload with the
+            // busy budget only after sending started, not on dial failure.
+            Err(NET) if i < 3 => std::thread::sleep(Duration::from_millis(80 << i)),
+            Err(NET) if i < 6 && body.limit() < size && m["file"].is_string() => {
+                std::thread::sleep(Duration::from_millis(50 << i))
             }
             Err("busy") if i < 6 => std::thread::sleep(Duration::from_millis(50 << i)),
             result => {
