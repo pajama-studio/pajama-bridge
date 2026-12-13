@@ -83,6 +83,9 @@ func (c *client) authorize(action string, r grant, enable, consent bool) (any, e
 		}
 		return map[string]any{"removed": action}, syncDirectory(c.dir)
 	}
+	if routed(action) {
+		return nil, code("reserved_action")
+	}
 	if !consent {
 		return nil, code("explicit_consent_required")
 	}
@@ -227,6 +230,13 @@ func (c *client) worker(once, consent bool) (any, error) {
 		}
 		for _, m := range page.Messages {
 			if m.Kind == "request" && m.Action != "" {
+				if routed(m.Action) {
+					// Never acquire a routed job. Preserve explicitly registered legacy grants.
+					if _, e := os.Lstat(c.policy(m.Action)); os.IsNotExist(e) {
+						after = m.Seq
+						continue
+					}
+				}
 				var result outcome
 				fresh := false
 				err := db.Update(func(tx *bolt.Tx) error {

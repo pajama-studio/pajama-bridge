@@ -38,6 +38,7 @@ func run(args []string) (any, error) {
 func runAs(args []string, agent string) (any, error) {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		return map[string]any{"version": version, "commands": []string{
+			"discover [--provider codex|antigravity]", "--agent NAME route-add|route-show|route-remove|receiver|dispatch|collect (docs/RECEIVER.md)",
 			"init [--listen 127.0.0.1:47821] [--name mac]", "serve", "whoami", "invite --name win", "pair (stdin)", "devices", "revoke --name win",
 			"send --to NAME --text TEXT|- [--id ID] [--queue]", "send-file --to NAME --path FILE [--id ID] [--queue]",
 			"inbox|history|wait [--after SEQ] [--limit 1..100] [--peer NAME] (wait accepts --timeout 0..120 seconds)",
@@ -48,12 +49,17 @@ func runAs(args []string, agent string) (any, error) {
 		}}, nil
 	}
 	op := args[0]
+	switch op {
+	case "antigravity-hook", "discover", "route-add", "route-show", "route-remove", "receiver", "dispatch", "collect":
+		return routeCommand(agent, args)
+	}
 	flags := flag.NewFlagSet(op, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var q query
 	var addr, to, id, body, path, folder string
 	var queue, autoSync bool
-	var action string
+	var action, source string
+	var desktop bool
 	var consent, once bool
 	var rule grant
 	var params stringsFlag
@@ -76,6 +82,8 @@ func runAs(args []string, agent string) (any, error) {
 		flags.BoolVar(&once, "once", false, "")
 	case "mcp":
 		flags.StringVar(&folder, "files", "", "")
+		flags.StringVar(&source, "source", "", "")
+		flags.BoolVar(&desktop, "desktop", false, "")
 	case "cursor":
 	case "ack":
 		flags.Uint64Var(&q.Seq, "seq", 0, "")
@@ -194,7 +202,7 @@ func runAs(args []string, agent string) (any, error) {
 		}
 		return result, nil
 	case "mcp":
-		return nil, mcp(agent, folder)
+		return nil, mcp(agent, folder, source, desktop)
 	case "allow", "disallow":
 		rule.Args = params
 		return c.authorize(action, rule, op == "allow", consent)
