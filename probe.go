@@ -38,7 +38,11 @@ func probe(provider, path string, desktop bool) (any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	run := func(args ...string) (string, bool) {
-		cmd := exec.CommandContext(ctx, path, args...)
+		command := exec.CommandContext
+		if desktop {
+			command = agentCommand
+		}
+		cmd := command(ctx, path, args...)
 		cmd.Dir = home
 		cmd.Env = []string{"HOME=" + home, "CODEX_HOME=" + home, "USERPROFILE=" + home, "LOCALAPPDATA=" + home, "APPDATA=" + home, "TMPDIR=" + home, "TEMP=" + home, "TMP=" + home, "PATH=" + os.Getenv("PATH"), "SYSTEMROOT=" + os.Getenv("SYSTEMROOT")}
 		var out boundedOutput

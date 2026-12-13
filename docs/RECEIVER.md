@@ -34,13 +34,15 @@
 
 ```powershell
 $bridge = 'C:\Tools\PajamaBridge\bridge.exe'
-$api = 'C:\replace\agentapi.exe'
+$api = "$HOME\.gemini\antigravity\bin\agentapi.bat"
 & $bridge probe --provider antigravity --desktop --cli $api
 & $bridge --agent win-anti route-add --name review --from mac-codex --provider antigravity --desktop --cli $api --workspace 'C:\BridgeLab' --session '11111111-1111-4111-8111-111111111111' --timeout 300 --share-output --confirm-local-route
 & $bridge --agent win-anti route-show --name review
 ```
 
-需要在 App 内手动启用三项组件。只合并相关键，保留用户原有设置，先备份。示例全部指向同一地址、同一固定程序、同一系统用户。Mac 把 JSON 中的 Windows 程序路径换成实际绝对路径，例如 `/opt/pajama-bridge/bridge`。Hook 的 command 是命令字符串，选用不含空格或特殊字符的固定安全路径。若设置了隔离的 `PAJAMA_BRIDGE_HOME`，所有组件都必须看到相同的值。
+若安装的是独立的 `agentapi.exe`，将示例换成该程序的绝对路径。Windows 的标准双行 `agentapi.bat` 仅用于解析固定目标。Bridge 直接调用登记并记录摘要的 `language_server.exe agentapi`，不会把票据交给批处理解释器。应用更新后如摘要变化，核实安装来源再重新登记。
+
+需要在 App 内手动启用三项组件。只合并相关键，保留用户原有设置，先备份。示例全部指向同一地址、同一固定程序、同一系统用户。Mac 把 JSON 中的 Windows 程序路径换成实际绝对路径，例如 `/opt/pajama-bridge/bridge`。Hook 的 command 是命令字符串，选用不含空格或特殊字符的固定安全路径。若设置了隔离的 `PAJAMA_BRIDGE_HOME`，所有组件都必须看到相同的值。也可在每条命令的 `--agent` 之前加入 `--home 绝对目录`，仅影响本次运行。
 
 1. [桌面 MCP](../examples/antigravity/mcp-fragment.json) 合并到 `~/.gemini/config/mcp_config.json`。按 [MCP 工具配置](https://antigravity.google/docs/mcp/) 对两个工具分别启用 eager。保留服务名 `pajama_bridge`，若该名字已用于普通收发，先单独规划地址和服务器名称，勿覆盖。
 2. [工具回调](../examples/antigravity/hooks-fragment.json) 合并到**专用测试工作区**的 `.agents/hooks.json`，核对 PreToolUse 和 PostToolUse 已加载。不要把身份文件、允许清单或用户专属路径提交到项目。要求 App 提供顶层会话字段，旧版缺字段时不放行。

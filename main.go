@@ -40,6 +40,17 @@ func main() {
 	}
 }
 func run(args []string) (any, error) {
+	// Sidecars and project hooks need the same isolated profile, even
+	// when the host does not forward custom environment variables.
+	if len(args) > 0 && args[0] == "--home" {
+		if len(args) < 3 || !filepath.IsAbs(args[1]) {
+			return nil, code("home_must_be_absolute")
+		}
+		if err := os.Setenv("PAJAMA_BRIDGE_HOME", filepath.Clean(args[1])); err != nil {
+			return nil, code("invalid_config")
+		}
+		args = args[2:]
+	}
 	agent := ""
 	if len(args) > 0 && args[0] == "--agent" {
 		if len(args) < 3 || !namePattern.MatchString(args[1]) {
@@ -53,7 +64,7 @@ func run(args []string) (any, error) {
 func runAs(args []string, agent string, shared *client) (any, error) {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		return map[string]any{"version": version, "commands": []string{
-			"[--agent NAME] prompt (plain text)", "discover [--provider codex|antigravity]", "probe --provider NAME --cli PATH [--desktop]", "--agent NAME route-add|route-show|route-remove|receiver|wake|dispatch|collect (docs/RECEIVER.md)",
+			"[--home ABSOLUTE_DIRECTORY] [--agent NAME] COMMAND", "[--agent NAME] prompt (plain text)", "discover [--provider codex|antigravity]", "probe --provider NAME --cli PATH [--desktop]", "--agent NAME route-add|route-show|route-remove|receiver|wake|dispatch|collect (docs/RECEIVER.md)",
 			"init [--listen 127.0.0.1:47821] [--name mac]", "serve", "whoami", "invite --name win", "pair (stdin)", "devices", "revoke --name win",
 			"send --to NAME --text TEXT|- [--id ID] [--queue]", "send-file --to NAME --path FILE [--id ID] [--queue]",
 			"inbox|history|wait [--after SEQ] [--limit 1..100] [--peer NAME] (wait accepts --timeout 0..120 seconds)",

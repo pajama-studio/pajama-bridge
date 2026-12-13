@@ -28,6 +28,12 @@ func main() {
 	if len(os.Args) < 2 {
 		os.Exit(2)
 	}
+	if filepath.Base(os.Args[0]) == "language_server.exe" {
+		if len(os.Args) < 3 || os.Args[1] != "agentapi" {
+			os.Exit(8)
+		}
+		os.Args = os.Args[1:]
+	}
 	api := os.Args[1] == "send-message" || os.Args[1] == "get-conversation-metadata"
 	if api {
 		root = os.Getenv("ANTIGRAVITY_EXECUTABLE_DATA_DIR")

@@ -72,7 +72,7 @@ func discover(provider, cli, app string) (installation, error) {
 	if provider == "antigravity" {
 		home, _ := os.UserHomeDir()
 		api, _ := exec.LookPath("agentapi")
-		for _, path := range []string{api, filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi"), filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi.exe")} {
+		for _, path := range []string{api, filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi"), filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi.exe"), filepath.Join(home, ".gemini", "antigravity", "bin", "agentapi.bat")} {
 			if p, e := apiPath(path); e == nil && !slices.Contains(out.Sidecars, p) {
 				out.Sidecars = append(out.Sidecars, p)
 			}

@@ -70,7 +70,9 @@ def run(name, *args, **opts):
 
 
 def start(name, *args):
-    p = lab.process(device(name), "--agent", name, *args)
+    p = lab.process(
+        "unused", "--home", lab.root / device(name), "--agent", name, *args
+    )
     children.append(p)
     return p
 
@@ -496,6 +498,14 @@ if __name__ == "__main__":
         ]:
             paths[key] = api / (tool + (".exe" if os.name == "nt" else ""))
             shutil.copy2(sys.argv[2], paths[key])
+        if os.name == "nt":
+            native = api / "Google App" / "resources" / "bin" / "language_server.exe"
+            native.parent.mkdir(parents=True)
+            paths["agentapi"].rename(native)
+            paths["agentapi"] = api / "agentapi.bat"
+            paths["agentapi"].write_text(
+                f'@echo off\n"{native}" agentapi %*\n', encoding="utf-8"
+            )
         keep = {
             k: v
             for k, v in os.environ.items()

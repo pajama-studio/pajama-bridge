@@ -121,3 +121,16 @@ func TestBriefResultIsValidUTF8(t *testing.T) {
 		t.Fatal("invalid summary boundary")
 	}
 }
+
+func TestAgentLauncher(t *testing.T) {
+	path := "C:\\Test App\\resources\\bin\\language_server.exe"
+	valid := "@echo off\r\n\"" + path + "\" agentapi %*\r\n"
+	if got, err := launcherTarget(valid); err != nil || got != path {
+		t.Fatal(got, err)
+	}
+	for _, invalid := range []string{"", valid + "other", strings.Replace(valid, "%*", "%1", 1), strings.Replace(valid, path, "%VAR%", 1), strings.Replace(valid, path, "", 1), strings.Replace(valid, path, "x\" & other \"y", 1)} {
+		if _, err := launcherTarget(invalid); err == nil {
+			t.Error("accepted nonstandard launcher")
+		}
+	}
+}

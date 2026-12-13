@@ -14,20 +14,62 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
+// The Windows App installs a two-line agentapi.bat launcher. Read its
+// fixed target as data. Never run cmd.exe or expand batch arguments.
+func launcherTarget(data string) (string, error) {
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(data, "\r\n", "\n")), "\n")
+	if len(lines) != 2 || !strings.EqualFold(lines[0], "@echo off") {
+		return "", code("invalid_agentapi")
+	}
+	target, ok := strings.CutSuffix(lines[1], "\" agentapi %*")
+	if !ok || !strings.HasPrefix(target, "\"") || strings.ContainsAny(target[1:], "\"%\x00\r\n") || len(target) < 2 {
+		return "", code("invalid_agentapi")
+	}
+	return target[1:], nil
+}
+
 func apiPath(path string) (string, error) {
 	p, err := canonical(path)
+	if err != nil {
+		return "", code("invalid_agentapi")
+	}
 	base := "agentapi"
 	if runtime.GOOS == "windows" {
 		base += ".exe"
-	}
-	if err != nil || !strings.EqualFold(filepath.Base(p), base) {
-		return "", code("invalid_agentapi")
+		if strings.EqualFold(filepath.Base(p), "agentapi.bat") {
+			st, e := os.Stat(p)
+			if e != nil || !st.Mode().IsRegular() || st.Size() > 8192 {
+				return "", code("invalid_agentapi")
+			}
+			raw, e := os.ReadFile(p)
+			if e != nil {
+				return "", code("invalid_agentapi")
+			}
+			target, e := launcherTarget(string(raw))
+			if e != nil {
+				return "", e
+			}
+			p, e = canonical(target)
+			if e != nil || !strings.EqualFold(filepath.Base(p), "language_server.exe") {
+				return "", code("invalid_agentapi")
+			}
+		}
+		if strings.EqualFold(filepath.Base(p), "language_server.exe") {
+			base = "language_server.exe"
+		}
 	}
 	st, err := os.Stat(p)
-	if err != nil || !st.Mode().IsRegular() || runtime.GOOS != "windows" && st.Mode()&0111 == 0 {
+	if err != nil || !strings.EqualFold(filepath.Base(p), base) || !st.Mode().IsRegular() || runtime.GOOS != "windows" && st.Mode()&0111 == 0 {
 		return "", code("invalid_agentapi")
 	}
 	return p, nil
+}
+
+func agentCommand(ctx context.Context, path string, args ...string) *exec.Cmd {
+	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(path), "language_server.exe") {
+		args = append([]string{"agentapi"}, args...)
+	}
+	return exec.CommandContext(ctx, path, args...)
 }
 
 // Only a random pickup ticket crosses the agentapi command line. The body is
@@ -89,7 +131,7 @@ func (c *client) sendDesktop(r agentRoute, m message, d *delivery) {
 	defer cancel()
 	// The metadata command isn't present in every version. Never fall back
 	// to a new conversation, a title match, or a user impersonation flag.
-	if exec.CommandContext(ctx, api, "get-conversation-metadata", r.Session).Run() != nil {
+	if agentCommand(ctx, api, "get-conversation-metadata", r.Session).Run() != nil {
 		d.finish("pending_manual", "metadata_unavailable")
 		return
 	}
@@ -109,7 +151,7 @@ func (c *client) sendDesktop(r agentRoute, m message, d *delivery) {
 	}
 	defer c.pickup(func(p *pickup) error { *p = pickup{}; return nil })
 	notice := "Pajama Bridge. Call pajama_bridge / bridge_take with ticket " + ticket + ". Follow local policy. Return the result via bridge_finish with the new ticket, original seq, status (completed, failed or denied) and a short summary. Do not include private information."
-	cmd := exec.CommandContext(ctx, api, "send-message", r.Session, notice)
+	cmd := agentCommand(ctx, api, "send-message", r.Session, notice)
 	if cmd.Start() != nil {
 		d.finish("pending_manual", "sidecar_launch_failed")
 		return

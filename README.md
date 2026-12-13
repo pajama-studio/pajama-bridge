@@ -17,7 +17,7 @@ MCP 初始化会返回[完整提示词](PROMPT.md)。没有 MCP 时，在程序�
 ## 获取程序
 
 - **当前源码**包含通用提示词和可选的会话路由。可从 [CI](https://github.com/pajama-studio/pajama-bridge/actions/workflows/native.yml) 的成功构建下载对应平台的短期产物，或参照[构建说明](docs/BUILD.md)自行构建。只用完整版 CLI 和 MCP 时，需要 Go 1.26.12，无需桌面工具链。
-- **[历史预发行版 v0.1.0-rc.1](https://github.com/pajama-studio/pajama-bridge/releases/tag/v0.1.0-rc.1)** 支持桌面、常规 MCP 和 JSON CLI，不含 `prompt` 和接收器。当前开发版沿用其版本常量，可通过 `bridge help` 的命令列表区分。请保留构建提交号。
+- **[历史预发行版 v0.1.0-rc.1](https://github.com/pajama-studio/pajama-bridge/releases/tag/v0.1.0-rc.1)** 支持桌面、常规 MCP 和 JSON CLI，不含 `prompt` 和接收器。当前源码版本为 0.1.0。可用 `bridge version` 核对版本，下载时请同时核对发布页的 SHA-256。
 
 ```sh
 # 在检出目录构建本机完整版 CLI，Windows 将输出文件改为 bridge.exe
