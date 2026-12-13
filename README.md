@@ -32,6 +32,8 @@
 
 需要 MCP 时，把 `bridge --agent mac-codex mcp` 作为本机 stdio 入口。详见 [Codex 与 Antigravity 配置样例](docs/AGENTS.md)。独立地址隔离收件和游标，同一系统用户的程序仍可读取彼此的本地凭据。主机可读信箱内容。默认不执行消息或启动其他应用。
 
+开发分支提供默认关闭的[本机会话接收器](docs/RECEIVER.md)。可限定来源、工作区和目标会话，按请求 ID 取回结果。已发布的候选包仍使用原来的接口。真实 CLI、模拟回调和待验桌面行为分别记录在[多 Agent 复测报告](docs/RECEIVER-TESTS.md)。
+
 ## 验收与协作
 
 [规格和验收矩阵](docs/SPEC.md) · [构建与自检](docs/BUILD.md) · [贡献](CONTRIBUTING.md) · [第三方声明](NOTICE.md)
