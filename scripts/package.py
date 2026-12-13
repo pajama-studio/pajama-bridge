@@ -16,7 +16,8 @@ parser.add_argument("dest", type=Path)
 parser.add_argument("--agent-preview", action="store_true")
 options = parser.parse_args()
 platform, binary, dest = options.platform, options.binary, options.dest
-if options.agent_preview and os.getenv("RELEASE_TAG"):
+tag = os.getenv("RELEASE_TAG")
+if options.agent_preview and tag:
     parser.error("Agent previews cannot be published as a release")
 dest.mkdir(parents=True, exist_ok=True)
 version = re.search(
@@ -26,36 +27,41 @@ if f'version = "{version}"' not in (root / "lite/Cargo.toml").read_text(
     encoding="utf-8"
 ):
     raise ValueError("Version mismatch")
-if os.getenv("RELEASE_TAG") and os.getenv("RELEASE_TAG") != "v" + version:
+if tag and tag != "v" + version:
     raise ValueError("Tag mismatch")
 
 win = platform == "Windows-x64"
-names = (
-    ["bridge.exe", "bridge-lite.exe", "Pajama Bridge.exe"]
-    if win
-    else [
-        "bridge",
-        "bridge-lite",
-        "Pajama Bridge.app/Contents/MacOS/bridge",
-        "Pajama Bridge.app/Contents/MacOS/PajamaBridge",
-        "Pajama Bridge.app/Contents/Info.plist",
-        "Pajama Bridge.app/Contents/Resources/Bridge.icns",
-        "Pajama Bridge.app/Contents/Resources/Menu.png",
-        "Pajama Bridge.app/Contents/_CodeSignature/CodeResources",
-    ]
-)
+cli = "bridge.exe" if win else "bridge"
+names = [cli]
+if not options.agent_preview:
+    if win:
+        names.extend(["bridge-lite.exe", "Pajama Bridge.exe"])
+    else:
+        names.extend(
+            [
+                "bridge-lite",
+                "Pajama Bridge.app/Contents/MacOS/bridge",
+                "Pajama Bridge.app/Contents/MacOS/PajamaBridge",
+                "Pajama Bridge.app/Contents/Info.plist",
+                "Pajama Bridge.app/Contents/Resources/Bridge.icns",
+                "Pajama Bridge.app/Contents/Resources/Menu.png",
+                "Pajama Bridge.app/Contents/_CodeSignature/CodeResources",
+            ]
+        )
 documents = [
     "PROMPT.md",
     "docs/AGENT-START.md",
     "docs/RECEIVER.md",
     "docs/RECEIVER-TESTS.md",
     "docs/DESKTOP-CHECK.md",
+    "docs/FOUR-AGENTS.md",
     "docs/MULTI-AGENT-ACCEPTANCE.md",
     "examples/antigravity/config-fragment.json",
     "examples/antigravity/hooks-fragment.json",
     "examples/antigravity/mcp-fragment.json",
     "examples/antigravity/sidecar.json",
     "SECURITY.md",
+    "LICENSE",
     "NOTICE.md",
     "THIRD_PARTY_NOTICES.txt",
     "docs/快速上手.md",
@@ -63,9 +69,6 @@ documents = [
     "docs/BUILD.md",
 ]
 if options.agent_preview:
-    names = ["bridge.exe" if win else "bridge"]
-    if (root / "PROMPT.md").read_bytes() not in (binary / names[0]).read_bytes():
-        parser.error("The binary does not contain the current Agent prompt")
     label = "Agent-preview"
 else:
     documents.extend(
@@ -77,7 +80,9 @@ else:
             "docs/TESTS.md",
         ]
     )
-    label = f"v{version}"
+    label = tag or "snapshot"
+if (root / "PROMPT.md").read_bytes() not in (binary / cli).read_bytes():
+    parser.error("The binary does not contain the current Agent prompt")
 assets = {name: binary / name for name in names}
 assets.update({name: root / name for name in documents})
 archive = dest / f"Pajama-Bridge-{label}-{platform}.zip"
@@ -100,7 +105,9 @@ with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
         ) << 16
         z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 with zipfile.ZipFile(archive) as z:
-    assert not z.testzip() and set(z.namelist()) == set(assets)
+    if z.testzip() or sorted(z.namelist()) != sorted(assets):
+        raise ValueError("Invalid archive contents")
     for name, path in assets.items():
-        assert z.read(name) == path.read_bytes()
+        if z.read(name) != path.read_bytes():
+            raise ValueError(f"Archive mismatch in {name}")
 print(hashlib.sha256(archive.read_bytes()).hexdigest(), archive.name)

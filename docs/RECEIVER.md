@@ -1,6 +1,6 @@
 # 把请求送到指定的本机会话
 
-**开发分支功能，默认关闭。** 需要在两端从本分支构建完整版 `bridge`。先读[验证范围](RECEIVER-TESTS.md)和[验收矩阵](MULTI-AGENT-ACCEPTANCE.md)。已发布的候选包未包含这组命令。使用时保留原来的 Codex Connection 即可。Bridge 跨设备只走已经配对的 TLS 信箱。各产品沿用目标机器当前用户的登录、审批、模型和计费设置。
+**默认关闭。普通 MCP 与 JSON CLI 双机收发见[四端实测](FOUR-AGENTS.md)。** 需要在两端从本分支构建完整版 `bridge`。先读[验证范围](RECEIVER-TESTS.md)和[验收矩阵](MULTI-AGENT-ACCEPTANCE.md)。已发布的候选包未包含这组命令。使用时保留原来的 Codex Connection 即可。Bridge 跨设备只走已经配对的 TLS 信箱。各产品沿用目标机器当前用户的登录、审批、模型和计费设置。
 
 | 你需要的投递方式 | 本地授权 | 确认依据 |
 |---|---|---|

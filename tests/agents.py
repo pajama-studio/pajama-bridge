@@ -8,6 +8,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from integration import Lab
+from verify_matrix import check_history
 
 
 class Peer:
@@ -81,22 +82,34 @@ def all_pairs():
         for src, dest in permutations(agents, 2):
             a, b = agents[src], agents[dest]
             key = src + "-to-" + dest
-            req = a.call("request", to=dest, id=key, text=key)
-            assert a.call("request", to=dest, id=key, text=key) == req
-            assert b.call("inbox", after=req["seq"] - 1)["messages"] == [req]
-            rep = b.call("reply", to=src, text=key, seq=req["seq"], id="reply-" + key)
-            assert a.call("result", seq=req["seq"])["messages"] == [rep]
-            data = os.urandom(65536)
+            data = os.urandom(1048576)
             filename = key + "-校验.bin"
             (lab.root / src / filename).write_bytes(data)
             row = a.call("send_file", to=dest, file=filename, id="file-" + key)
-            b.call("get", seq=row["seq"])
+            text = f"{key} FILE {row['seq']}"
+            req = a.call("request", to=dest, id=key, text=text)
+            assert a.call("request", to=dest, id=key, text=text) == req
+            assert b.call("inbox", after=row["seq"] - 1)["messages"] == [row, req]
+            saved = b.call("get", seq=row["seq"])
             assert (lab.root / dest / filename).read_bytes() == data
+            receipt = f"{text} SHA256 {saved['sha256']}"
+            rep = b.call(
+                "reply", to=src, text=receipt, seq=req["seq"], id="reply-" + key
+            )
+            assert a.call("result", seq=req["seq"])["messages"] == [rep]
         for name, peer in agents.items():
             history = peer.call("history", limit=50)["messages"]
-            assert len(history) == 18 and all(
-                name in (r["from"], r["to"]) for r in history
-            )
+            assert len(check_history(history, name, lab.root / name)) == 6
+            # A valid response with a mismatched request sequence must fail the audit.
+            bad = [
+                dict(r, reply_to=0) if r.get("kind") == "reply" else r for r in history
+            ]
+            try:
+                check_history(bad, name, lab.root / name)
+            except ValueError as err:
+                assert str(err) == "wrong sequence"
+            else:
+                raise AssertionError("unrelated reply accepted")
     finally:
         for p in agents.values():
             p.close()
@@ -235,7 +248,7 @@ def exercise():
         *opts,
         "--arg",
         script,
-        error="explicit_consent_required"
+        error="explicit_consent_required",
     )
     local(
         "allow", "--action", "proof", *opts, "--arg", script, "--confirm-local-action"
@@ -249,7 +262,7 @@ def exercise():
         "import time;time.sleep(5)",
         "--timeout",
         1,
-        "--confirm-local-action"
+        "--confirm-local-action",
     )
     new = request(a, "proof")
     denied = request(other, "proof")

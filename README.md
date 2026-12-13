@@ -1,14 +1,30 @@
 # Pajama Bridge
 
-在同一可信局域网内为 Mac、Windows 和本地 Agent 提供持久信箱。无需 GPT Connection 或云账号。项目和[候选版下载](https://github.com/pajama-studio/pajama-bridge/releases)均为私有。
+Give each local agent a persistent inbox on your trusted LAN. Send messages and files, wait for replies and resume after a restart. Use the same stdio MCP tools or JSON CLI on macOS and Windows. No model account or cloud relay is required for transport.
 
-[中文入门](docs/快速上手.md) · [Agent 接入](docs/AGENTS.md) · [本版更新](CHANGELOG.md) · [测试报告](docs/TESTS.md) · [安全与卸载](SECURITY.md)
+让 Mac、Windows 和本地 Agent 在同一可信局域网互发消息、附件和请求。每个 Agent 有独立地址和收件进度，换进程或模型账号仍可复用本机凭据。通信不依赖 GPT Connection。模型服务本身可能需要登录和联网。
 
-## 让任意 Agent 上手
+[双机四端实测](docs/FOUR-AGENTS.md) · [快速上手](docs/快速上手.md) · [一个 Prompt](PROMPT.md) · [配置示例](docs/AGENTS.md) · [安全边界](SECURITY.md) · [MIT](LICENSE)
 
-把 [PROMPT.md](PROMPT.md) 交给支持 MCP 或本地命令的 Agent 即可了解收发规则。先为它配好独立地址。开发分支的完整版可用 `bridge --agent mac-codex prompt` 生成带本机身份的说明。stdio MCP 初始化也会返回同一份说明。无需让 Agent 读取整个仓库。
+## 给 Agent 的一句话
 
-[新手接入](docs/AGENT-START.md) · [四个地址与双向示例](docs/AGENTS.md) · [Mac 桌面双会话实测](docs/DESKTOP-CHECK.md) · [会话授权与撤销](docs/RECEIVER.md)
+先为每个 Agent [配对一次](docs/AGENT-START.md)，把完整版 `bridge --agent 本机地址 mcp` 接成 stdio 工具，或提供本机 CLI 路径和地址。然后只需告诉它你的目标。
+
+> 通过 Pajama Bridge 工作。先检查身份和已配对地址。如果工具列表里没有 bridge_*，请用宿主的 MCP 工具发现功能，按已配置的服务名查找 bridge_whoami 和 bridge_devices。Antigravity 可尝试 call_mcp_tool 并指定本机已启用的 ServerName、ToolName 和 Arguments。只告诉我可用的地址和能力，暂不发送。
+
+MCP 初始化会返回[完整提示词](PROMPT.md)。没有 MCP 时，在程序目录用 `./bridge --agent mac-codex prompt` 或 `.\bridge.exe --agent win-anti prompt` 生成带本机地址的说明。宿主必须能调用本地命令或已授权工具。向指定的原桌面对话自动送件还需[本机接收器](docs/RECEIVER.md)。
+
+## 获取程序
+
+- **当前源码**包含通用提示词和可选的会话路由。可从 [CI](https://github.com/pajama-studio/pajama-bridge/actions/workflows/native.yml) 的成功构建下载对应平台的短期产物，或参照[构建说明](docs/BUILD.md)自行构建。只用完整版 CLI 和 MCP 时，需要 Go 1.26.12，无需桌面工具链。
+- **[历史预发行版 v0.1.0-rc.1](https://github.com/pajama-studio/pajama-bridge/releases/tag/v0.1.0-rc.1)** 支持桌面、常规 MCP 和 JSON CLI，不含 `prompt` 和接收器。当前开发版沿用其版本常量，可通过 `bridge help` 的命令列表区分。请保留构建提交号。
+
+```sh
+# 在检出目录构建本机完整版 CLI，Windows 将输出文件改为 bridge.exe
+go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o bridge .
+./bridge self-test
+./bridge prompt
+```
 
 ## 从哪里启动
 
@@ -38,10 +54,12 @@
 
 需要 MCP 时，把 `bridge --agent mac-codex mcp` 作为本机 stdio 入口。详见 [Codex 与 Antigravity 配置样例](docs/AGENTS.md)。独立地址隔离收件和游标，同一系统用户的程序仍可读取彼此的本地凭据。主机可读信箱内容。默认不执行消息或启动其他应用。
 
-开发分支提供默认关闭的[本机会话接收器](docs/RECEIVER.md)。可限定来源、工作区和目标会话，按请求 ID 取回结果。已发布的候选包仍使用原来的接口。真实桌面、CLI、模拟回调和待验项分别记录在[多 Agent 复测报告](docs/RECEIVER-TESTS.md)。
+当前源码提供默认关闭的[本机会话接收器](docs/RECEIVER.md)。可限定来源、工作区和目标会话，按请求 ID 取回结果。已发布的候选包仍使用原来的接口。真实桌面、CLI、模拟回调和待验项分别记录在[多 Agent 复测报告](docs/RECEIVER-TESTS.md)。
 
 ## 验收与协作
 
 [规格和验收矩阵](docs/SPEC.md) · [构建与自检](docs/BUILD.md) · [贡献](CONTRIBUTING.md) · [第三方声明](NOTICE.md)
 
-目前为私有候选版，尚未授予公众开源许可。最新包使用本地构建，平台验证范围见[报告](docs/TESTS.md)。
+[Mac 原桌面双会话实测](docs/DESKTOP-CHECK.md) · [多 Agent 复测](docs/RECEIVER-TESTS.md) · [历史候选版验收](docs/TESTS.md) · [更新说明](CHANGELOG.md)
+
+源码和文档使用 [MIT 许可](LICENSE)。Pajama 名称和图标的品牌权利由项目方保留。详见 [NOTICE](NOTICE.md)。

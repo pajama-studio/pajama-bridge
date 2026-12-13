@@ -1,4 +1,4 @@
-# 构建、复测与私有候选发布
+# 构建、复测与候选发布
 
 在干净检出根目录运行，使用 Go 1.26.12、Rust 1.94.1（含 rustfmt、Clippy）、Python 3.11+，按 `go.sum` 和 `lite/Cargo.lock` 获取依赖。macOS 需要 Xcode 命令行工具及对应 Rust target。Windows 原生构建用 x64 Visual Studio 开发者终端，安装 MSVC C++ 工具及 Windows SDK。构建工具仅开发时需要。
 
@@ -72,6 +72,8 @@ python3 scripts/privacy.py HEAD packages/preview/*.zip
 交叉构建仅供传到对应机器后测试。验收请参考[接收器复测](RECEIVER-TESTS.md)。
 
 ## 发布
+
+公开仓库只执行构建、测试及短期产物上传。未打标签的整包以 snapshot 命名，避免与同一版本常量的旧发布包混淆。现有候选发布任务要求私有仓库和匹配的版本标签，公开可见性下不会创建 Release。下列历史流程仅用于获授权的私有候选版，不应复用旧标签。
 
 1. 确保版本在 `state.go`、`lite/Cargo.toml` 和锁文件中一致，更新 Mac Info.plist 版本和构建编号、变更记录、报告、第三方声明。使用干净的同一提交在三个目标测试。`python3 scripts/privacy.py main` 检查 main 历史中常见泄漏模式，另行人工检查素材、提交者信息、其他分支、标签和发布记录。
 2. `main` 推送、PR 和手动运行执行原生矩阵。工作流在私有仓库且版本标签匹配 `vX.Y.Z-rc.N` 时才能发布预发行版。推送标签或在该标签手动运行并选 publish。三项原生任务全部成功才归并发布，失败后不自动降级。不要复用已发布标签。

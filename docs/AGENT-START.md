@@ -6,7 +6,7 @@
 
 已有独立地址时，接好 MCP 后，直接把下面一句给 Agent 即可。只装了 CLI 时，在程序目录运行 `./bridge --agent mac-codex prompt` 或 `.\bridge.exe --agent win-anti prompt`，地址替换为本机实际名字。将输出和程序位置交给它。也可以直接附上 [PROMPT.md](../PROMPT.md)。不需要提供任何密码、邀请或账户文件。
 
-> 请通过 Pajama Bridge 工作。先按本机入口的说明检查身份和可用同伴，只告诉我可以联系哪些 Agent 和能做哪些操作。现在不要发信、改配置或执行任务。
+> 请通过 Pajama Bridge 工作。先按本机入口检查身份和可用同伴。工具未直接出现时，用宿主的 MCP 工具发现功能，根据已配置的服务名查询 bridge_whoami 和 bridge_devices。若是 Antigravity 且工具按需加载，尝试 call_mcp_tool，ServerName 用实际服务名，ToolName 用 bridge_whoami，Arguments 用 {}。只告诉我可以联系哪些地址和能做哪些操作。现在不要发信、改配置或执行任务。
 
 随后可以直接说「给 win-anti 发一个确认请求，请它回传短码 PB7。只把同一请求的回信报告给我」。普通请求需要对方主动取件。指定原会话自动收取需要双方事先同意的[会话路由](RECEIVER.md)。请用实际地址和自己选的短码。
 
@@ -21,4 +21,4 @@
 
 `whoami` 只核对本机名字，`devices` 检查与信箱连通以及已登记的地址。发给设备的消息不会自动进入某个 Agent。收到序号表示已经存进信箱，收到与原序号关联的回信才能确认对方答复。需要对方处理的内容仍受对方授权限制。同一操作系统用户下的程序可能共享文件权限，信箱主机可以读内容。
 
-[双会话实测](DESKTOP-CHECK.md) · [协议覆盖与未测范围](RECEIVER-TESTS.md) · [安全和卸载](../SECURITY.md) · [授权说明](../NOTICE.md)
+[四端 12 个方向实测](FOUR-AGENTS.md) · [双会话实测](DESKTOP-CHECK.md) · [协议覆盖与未测范围](RECEIVER-TESTS.md) · [安全和卸载](../SECURITY.md) · [授权说明](../NOTICE.md)
