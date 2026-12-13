@@ -55,7 +55,11 @@ jobs:
       - name: Static checks and unit tests
         run: |
           go mod verify
-          test -z "$(gofmt -l ./*.go)"
+          unformatted="$(gofmt -l ./*.go tests/receiverfixture/*.go)"
+          if [[ -n "$unformatted" ]]; then
+            printf 'Run gofmt on these files\n%s\n' "$unformatted"
+            exit 1
+          fi
           go vet ./...
           go test -v ./...
           cargo fmt --manifest-path lite/Cargo.toml --check

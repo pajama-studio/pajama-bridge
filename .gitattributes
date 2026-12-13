@@ -1,2 +1,4 @@
-# Keep the embedded CLI and MCP guide byte-identical on all build hosts.
-PROMPT.md text eol=lf
+# Keep source, scripts and embedded prompts byte-identical on every build host.
+* text=auto eol=lf
+*.png binary
+*.ico binary
