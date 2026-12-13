@@ -51,9 +51,9 @@ static struct {
 static struct {
   WCHAR status[ITEM_LENGTH], error[ITEM_LENGTH], notice[ITEM_LENGTH],
       info[ITEM_LENGTH], folder[32768];
-  WCHAR peers[64][40], files[50][ITEM_LENGTH], history[140000], devices[2048];
-  int peersN, filesN, paired, muted, unread, clear, hasHistory;
-  uint64_t ids[50];
+  WCHAR peers[64][40], files[50][ITEM_LENGTH], *rows[50], devices[2048];
+  int rowCount, peersN, filesN, paired, muted, unread, clear, hasHistory;
+  uint64_t ids[50], noticeID;
 } result;
 static uint64_t ids[50];
 extern void bridge_job(int, const WCHAR *, size_t, const WCHAR *, size_t,
@@ -61,6 +61,7 @@ extern void bridge_job(int, const WCHAR *, size_t, const WCHAR *, size_t,
 #define ctrl(id) GetDlgItem(window, id)
 #define text(id, s) SetDlgItemTextW(window, id, s)
 #define cp(dst, src) StringCchCopyW(dst, ARRAYSIZE(dst), src)
+#include "panel.h"
 void tray_item(int tag, const WCHAR *value, uint64_t n) {
   switch (tag) {
   case 1:
@@ -73,15 +74,15 @@ void tray_item(int tag, const WCHAR *value, uint64_t n) {
     }
     break;
   case 3:
-    StringCchCatW(result.history, ARRAYSIZE(result.history), value);
-    break;
-  case 4:
-    if (result.filesN < 50) {
-      cp(result.files[result.filesN], value);
-      result.ids[result.filesN++] = n;
+    if (result.rowCount < 50) {
+      result.ids[result.rowCount] = n;
+      result.rows[result.rowCount++] = _wcsdup(value);
     }
     break;
+  case 4:
+    break;
   case 5:
+    result.noticeID = n;
     cp(result.notice, value);
     break;
   case 6:
@@ -165,10 +166,6 @@ static BOOL tray(DWORD action, const WCHAR *notice) {
   return Shell_NotifyIconW(action, &d);
 }
 static void update(void) {
-  text(CONNECT, paused ? L"重新连接" : paired ? L"断开连接" : L"粘贴后连接");
-  text(MUTE, muted ? L"取消静音" : L"静音");
-  ShowWindow(ctrl(INVITE), paired ? SW_HIDE : SW_SHOW);
-  ShowWindow(ctrl(DEVICES), paired ? SW_SHOW : SW_HIDE);
   WCHAR title[96];
   StringCchPrintfW(title, 96, L"Pajama Bridge    ·    %d 条未读", unread);
   SetWindowTextW(window, title);
@@ -177,7 +174,7 @@ static void update(void) {
 static void schedule(int op, const WCHAR *path) {
   if (worker || closing) {
     if (op > 1)
-      text(FEEDBACK, L"正在处理上一项，请稍候再试");
+      statusText(L"正在处理上一项，请稍候再试");
     return;
   }
   ZeroMemory(&result, sizeof(result));
@@ -192,7 +189,7 @@ static void schedule(int op, const WCHAR *path) {
   if (op == 3 || op == 4) {
     GetDlgItemTextW(window, PEER, task.a, N);
     if (!task.a[0]) {
-      text(FEEDBACK, L"请先选择接收设备");
+      statusText(L"请先选择接收设备");
       return;
     }
     if (op == 3)
@@ -200,23 +197,17 @@ static void schedule(int op, const WCHAR *path) {
     else
       cp(task.b, path);
     if (!task.b[0]) {
-      text(FEEDBACK, L"请输入要发送的消息");
+      statusText(L"请输入要发送的消息");
       return;
     }
   }
-  if (op == 5) {
-    LRESULT index = SendDlgItemMessageW(window, ATTACH, CB_GETCURSEL, 0, 0);
-    if (index < 0 || index >= 50) {
-      text(FEEDBACK, L"请先选择一个收到的附件");
-      return;
-    }
-    task.seq = ids[index];
-  }
+  if (op == 5)
+    task.seq = focusSeq;
   if (op > 1 && op != 7 && op != 9)
-    text(FEEDBACK, L"处理中…");
+    statusText(L"处理中…");
   worker = CreateThread(NULL, 0, work, NULL, 0, NULL);
   if (!worker)
-    text(FEEDBACK, L"无法启动工作线程");
+    statusText(L"无法启动工作线程");
 }
 static void finish(void) {
   CloseHandle(worker);
@@ -225,56 +216,62 @@ static void finish(void) {
     DestroyWindow(window);
     return;
   }
+  BOOL prevPaired = paired;
+  BOOL prevOnline = online;
   paired = result.paired;
   muted = result.muted;
   unread = result.unread;
   if (result.folder[0])
     ShellExecuteW(window, L"open", result.folder, NULL, NULL, SW_SHOWNORMAL);
   if (result.info[0])
-    text(FEEDBACK, result.info);
-  if (result.clear)
+    statusText(result.info);
+  if (result.clear) {
     text(COMPOSE, L"");
-  if (result.error[0]) {
-    text(FEEDBACK, result.error);
-    if (!result.status[0])
-      text(STATUS, L"连接或操作异常   ·   请检查下方提示");
+    draft[0] = 0;
+    page = 1;
   }
-  if (result.status[0])
-    text(STATUS, result.status);
+  if (result.error[0]) {
+    statusText(result.error);
+    online = FALSE;
+  }
+  if (result.status[0]) {
+    online = paired;
+    cp(connection, result.status);
+    if (!prevOnline && online && !result.info[0])
+      statusText(L"");
+  }
   if (result.hasHistory) {
-    WCHAR prior[64] = {0};
-    GetDlgItemTextW(window, PEER, prior, 64);
-    text(DEVICES, result.devices);
-    SendDlgItemMessageW(window, PEER, CB_RESETCONTENT, 0, 0);
-    int selected = 0;
-    for (int i = 0; i < result.peersN; i++) {
-      SendDlgItemMessageW(window, PEER, CB_ADDSTRING, 0,
-                          (LPARAM)result.peers[i]);
-      if (!lstrcmpW(prior, result.peers[i]))
-        selected = i;
-    }
-    SendDlgItemMessageW(window, PEER, CB_SETCURSEL, selected, 0);
-    text(HISTORY, result.history);
-    SendDlgItemMessageW(window, HISTORY, EM_SETSEL, (WPARAM)-1, (LPARAM)-1);
-    SendDlgItemMessageW(window, HISTORY, EM_LINESCROLL, 0, 100000);
-    SendDlgItemMessageW(window, ATTACH, CB_RESETCONTENT, 0, 0);
-    for (int i = 0; i < result.filesN; i++) {
+    cp(memberList, result.devices);
+    for (int i = 0; i < count; i++)
+      free(rows[i]);
+    count = result.rowCount;
+    for (int i = 0; i < count; i++) {
+      rows[i] = result.rows[i];
       ids[i] = result.ids[i];
-      SendDlgItemMessageW(window, ATTACH, CB_ADDSTRING, 0,
-                          (LPARAM)result.files[i]);
     }
-    if (result.filesN)
-      SendDlgItemMessageW(window, ATTACH, CB_SETCURSEL, result.filesN - 1, 0);
+    peerCount = result.peersN;
+    memcpy(peers, result.peers, sizeof(peers));
+  }
+  if (result.noticeID)
+    noticeSeq = result.noticeID;
+  if (result.noticeID)
+    statusText(L"有新消息，点击通知或打开收件箱查看");
+  if ((page == 1 && result.hasHistory) || prevPaired != paired ||
+      result.clear || page == 4 || prevOnline != online) {
+    if (IsWindowVisible(window))
+      rebuild();
   }
   update();
   if (result.notice[0] && !tray(NIM_MODIFY, result.notice))
-    text(FEEDBACK, L"通知派发失败，未读记录仍保留");
+    statusText(L"通知派发失败，未读记录仍保留");
 }
 static void reveal(void) {
   ShowWindow(window, SW_RESTORE);
   ShowWindow(window, SW_SHOW);
   SetForegroundWindow(window);
-  markRead = TRUE;
+  if (!paused && paired)
+    markRead = TRUE;
+  rebuild();
 }
 static void menu(void) {
   HMENU m = CreatePopupMenu();
@@ -292,6 +289,36 @@ static void menu(void) {
   DestroyMenu(m);
 }
 static void action(int id) {
+  if (id >= 200 && id < 204) {
+    chooseRow(count - 1 - offset - (id - 200));
+    markRead = TRUE;
+    rebuild();
+    return;
+  }
+  if (id == 123 || id == 124) {
+    offset += id == 123 ? -4 : 4;
+    if (offset < 0)
+      offset = 0;
+    rebuild();
+    return;
+  }
+  if (id == 140 && selected) {
+    WCHAR from[40] = {0}, to[40] = {0};
+    if (swscanf(selected, L"#%*d %39ls → %39ls", from, to) == 2) {
+      for (int i = 0; i < peerCount; i++)
+        if (!lstrcmpW(peers[i], from) || !lstrcmpW(peers[i], to)) {
+          cp(draftTo, peers[i]);
+          break;
+        }
+    }
+  }
+  int next = pb_route(page, id);
+  if (next != page) {
+    page = next;
+    rebuild();
+    return;
+  }
+
   if (id == OPEN) {
     reveal();
     return;
@@ -310,7 +337,7 @@ static void action(int id) {
   }
   if (id == CONNECT) {
     if (worker) {
-      text(FEEDBACK, L"正在处理，请稍候再试");
+      statusText(L"正在处理，请稍候再试");
       return;
     }
     if (!paired) {
@@ -325,10 +352,11 @@ static void action(int id) {
       schedule(1, NULL);
     }
     update();
+    rebuild();
     return;
   }
   if (!paired || paused) {
-    text(FEEDBACK, L"请先连接设备");
+    statusText(L"请先连接设备");
     return;
   }
   switch (id) {
@@ -368,7 +396,33 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   switch (msg) {
+  case WM_SETTINGCHANGE:
+    setTheme();
+    rebuild();
+    return 0;
+  case WM_PAINT: {
+    PAINTSTRUCT paint;
+    HDC dc = BeginPaint(h, &paint);
+    renderCanvas(dc);
+    EndPaint(h, &paint);
+    return 0;
+  }
+  case WM_DRAWITEM:
+    ownerButton((DRAWITEMSTRUCT *)lp);
+    return TRUE;
+  case WM_CTLCOLOREDIT:
+  case WM_CTLCOLORSTATIC:
+    SetTextColor((HDC)wp, dark ? RGB(247, 247, 252) : RGB(18, 18, 18));
+    SetBkColor((HDC)wp, dark ? RGB(48, 48, 57) : RGB(242, 243, 248));
+    return (LRESULT)editBrush;
   case ICON_MSG:
+    if (lp == NIN_BALLOONUSERCLICK) {
+      page = 1;
+      for (int i = 0; i < count; i++)
+        if (ids[i] == noticeSeq)
+          chooseRow(i);
+    }
+
     if (lp == WM_LBUTTONUP || lp == NIN_BALLOONUSERCLICK)
       reveal();
     else if (lp == WM_RBUTTONUP)
@@ -402,25 +456,9 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     tray(NIM_DELETE, NULL);
     PostQuitMessage(0);
     return 0;
-  case WM_CTLCOLORSTATIC:
-    SetBkColor((HDC)wp, GetSysColor(COLOR_WINDOW));
-    return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
   }
   return DefWindowProcW(h, msg, wp, lp);
 }
-static int dpi;
-static int px(int n) { return MulDiv(n, dpi, 96); }
-static void add(int id, const WCHAR *cls, const WCHAR *label, DWORD extra,
-                int x, int y, int w, int h) {
-  DWORD style = WS_CHILD | WS_VISIBLE | extra;
-  if (lstrcmpW(cls, L"STATIC"))
-    style |= WS_TABSTOP;
-  HWND child = CreateWindowExW(0, cls, label, style, px(x), px(y), px(w), px(h),
-                               window, (HMENU)(INT_PTR)id, instance, NULL);
-  SendMessageW(child, WM_SETFONT, (WPARAM)font, TRUE);
-}
-#define button(id, label, x, y, w)                                             \
-  add(id, L"BUTTON", label, BS_PUSHBUTTON, x, y, w, 32)
 void tray_main(void) {
   instance = GetModuleHandleW(NULL);
   HANDLE single = CreateMutexW(NULL, FALSE, L"Local\\PajamaBridge.Tray.v1");
@@ -434,6 +472,11 @@ void tray_main(void) {
   HDC dc = GetDC(NULL);
   dpi = GetDeviceCaps(dc, LOGPIXELSY);
   ReleaseDC(NULL, dc);
+  RECT area;
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+  dpi = min(dpi, min((area.right - area.left) * 96 / 610,
+                     (area.bottom - area.top - 40) * 96 / 544));
+  setTheme();
   normalIcon = makeIcon(FALSE);
   unreadIcon = makeIcon(TRUE);
   explorerRestart = RegisterWindowMessageW(L"TaskbarCreated");
@@ -447,42 +490,22 @@ void tray_main(void) {
   RegisterClassW(&cls);
   font = CreateFontW(-px(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0,
                      0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
-  DWORD style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-  RECT r = {0, 0, px(594), px(568)};
+  fonts[0] = font;
+  for (int i = 1; i <= 3; i++)
+    fonts[i] = CreateFontW(-px(i == 1   ? 19
+                               : i == 2 ? 25
+                                        : 14),
+                           0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0,
+                           CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+  DWORD style = WS_CLIPCHILDREN | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+  RECT r = {0, 0, px(600), px(544)};
   AdjustWindowRect(&r, style, FALSE);
   window = CreateWindowW(cls.lpszClassName, L"Pajama Bridge", style,
                          CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left,
                          r.bottom - r.top, NULL, NULL, instance, NULL);
-  add(STATUS, L"STATIC", L"正在读取本机身份…", SS_ENDELLIPSIS, 20, 18, 422, 24);
-  button(CONNECT, L"连接", 448, 12, 126);
-  add(INVITE, L"EDIT", L"", ES_PASSWORD | ES_AUTOHSCROLL | WS_BORDER, 20, 52,
-      554, 30);
-  SendDlgItemMessageW(window, INVITE, 0x1501, TRUE,
-                      (LPARAM)L"在此粘贴由 Mac 生成的一次性邀请");
-  add(DEVICES, L"STATIC", L"", SS_ENDELLIPSIS, 20, 56, 554, 24);
-  add(0, L"STATIC", L"最近 50 条记录    ·    时间为 UTC", 0, 20, 98, 380, 22);
-  button(REFRESH, L"查看并标已读", 448, 88, 126);
-  add(HISTORY, L"EDIT", L"",
-      ES_MULTILINE | ES_READONLY | WS_VSCROLL | WS_BORDER, 20, 128, 554, 160);
-  add(ATTACH, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 20, 300, 318,
-      180);
-  button(SAVE, L"保存附件", 346, 296, 106);
-  button(FOLDER, L"收件文件夹", 462, 296, 112);
-  add(0, L"STATIC", L"发送给", 0, 20, 350, 70, 24);
-  add(PEER, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 100, 346, 226,
-      170);
-  button(FILESEND, L"发送文件…", 346, 342, 106);
-  button(SEND, L"发送消息", 462, 342, 112);
-  add(COMPOSE, L"EDIT", L"",
-      ES_MULTILINE | ES_WANTRETURN | WS_VSCROLL | WS_BORDER, 20, 384, 554, 78);
-  add(FEEDBACK, L"STATIC",
-      L"首次使用请在主机生成邀请。可在 Windows 设置中允许通知。",
-      SS_ENDELLIPSIS, 20, 474, 554, 36);
-  button(MUTE, L"静音", 20, 520, 104);
-  button(SYNC, L"补发队列", 134, 520, 108);
-  button(QUIT, L"退出", 462, 520, 112);
+  rebuild();
   if (!tray(NIM_ADD, NULL))
-    text(FEEDBACK, L"托盘图标不可用，请检查 Windows 通知区域设置");
+    statusText(L"托盘图标不可用，请检查 Windows 通知区域设置");
   update();
   ShowWindow(window, SW_SHOW);
   SetTimer(window, 1, 100, NULL);
@@ -494,7 +517,12 @@ void tray_main(void) {
       DispatchMessageW(&m);
     }
   }
-  DeleteObject(font);
+  for (int i = 0; i < 4; i++)
+    DeleteObject(fonts[i]);
+  DeleteObject(editBrush);
+  free(selected);
+  for (int i = 0; i < count; i++)
+    free(rows[i]);
   DestroyIcon(normalIcon);
   DestroyIcon(unreadIcon);
   CloseHandle(single);

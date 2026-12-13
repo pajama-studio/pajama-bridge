@@ -2,6 +2,9 @@
 #[cfg(any(feature = "tray", test))]
 mod desktop;
 #[cfg(feature = "tray")]
+#[path = "../../desktop/panel.rs"]
+mod panel;
+#[cfg(feature = "tray")]
 mod tray;
 
 mod files;

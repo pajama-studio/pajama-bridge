@@ -145,11 +145,11 @@ fn run_job(job: i32, a: String, b: String, seq: u64) -> R<()> {
         let to = field(row, "to")?;
         let val = if let Some(file) = row["file"].as_str() {
             if to == name {
-                item(4, &format!("#{seq}   {file}"), seq)
+                item(4, file, seq)
             }
             format!("文件  {file}   ({} B)", number(row, "size")?)
         } else {
-            field(row, "text")?.chars().take(1200).collect()
+            field(row, "text")?.to_owned()
         };
         item(
             3,
@@ -190,10 +190,6 @@ pub unsafe extern "C" fn bridge_job(
     let a = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(a, alen) });
     let b = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(b, blen) });
     if let Err(e) = run_job(job, a, b, n) {
-        item(
-            if e == "not_configured" { 12 } else { 8 },
-            &format!("{}  ({e})", localized(e)),
-            0,
-        )
+        item(if e == "not_configured" { 12 } else { 8 }, localized(e), 0)
     }
 }

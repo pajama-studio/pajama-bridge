@@ -1,10 +1,11 @@
 fn main() {
     println!("cargo:rerun-if-changed=../desktop/windows/tray.c");
+    println!("cargo:rerun-if-changed=../desktop/windows/panel.h");
     if std::env::var_os("CARGO_FEATURE_TRAY").is_some() {
         let mut cc = cc::Build::new();
         cc.file("../desktop/windows/tray.c");
         if cc.get_compiler().is_like_msvc() {
-            cc.flag("/utf-8");
+            cc.flag("/utf-8").flag("/std:c11");
         }
         cc.compile("pajama_tray");
         println!("cargo:rerun-if-changed=../desktop/windows/bridge.ico");
