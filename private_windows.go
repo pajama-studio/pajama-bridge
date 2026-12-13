@@ -42,5 +42,8 @@ func privateDir(dir string) bool {
 		return false
 	}
 	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	return err == nil && sd.String() == want.String()
+	return err == nil && want.String() != "" && sd.String() == want.String()
 }
+
+// File.Sync flushes the file itself. Windows has no portable directory fsync.
+func syncDirectory(string) error { return nil }

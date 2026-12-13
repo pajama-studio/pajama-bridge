@@ -271,6 +271,9 @@ func (c *client) enqueue(p payload) (any, error) {
 		}
 		return nil, err
 	}
+	if err := syncDirectory(c.dir); err != nil {
+		return nil, err
+	}
 	return map[string]any{"queued": true, "id": p.ID, "to": p.To}, nil
 }
 func (c *client) flushOne(path string) (message, error) {
@@ -321,4 +324,50 @@ func (c *client) flush() (any, error) {
 		return report, code("sync_incomplete")
 	}
 	return report, nil
+}
+
+// A watch cursor advances only after each successful stdout write. Callers
+// persist their own last processed sequence to support at-least-once delivery.
+func (c *client) watch(q query, autoSync bool) error {
+	if q.Timeout < 1 {
+		return code("invalid_query")
+	}
+	delay := time.Second
+	encoder := json.NewEncoder(os.Stdout)
+	for {
+		if autoSync {
+			report, err := c.flush()
+			if err != nil && err != code("sync_incomplete") {
+				return err
+			}
+			result := report.(map[string]any)
+			if err != nil {
+				result["error"] = failure(err)
+			}
+			if err != nil || len(result["sent"].([]uint64)) > 0 {
+				if encoder.Encode(report) != nil {
+					return code("output_closed")
+				}
+			}
+		}
+		var page struct {
+			Messages []message `json:"messages"`
+			Next     uint64    `json:"next"`
+		}
+		if err := c.call("wait", q, &page); err != nil {
+			if err != code("busy") && err != code("network_error") && err != code("bad_response") {
+				return err
+			}
+			time.Sleep(delay)
+			delay = min(15*time.Second, 2*delay)
+			continue
+		}
+		delay = time.Second
+		if len(page.Messages) > 0 {
+			if encoder.Encode(page) != nil {
+				return code("output_closed")
+			}
+			q.After = page.Next
+		}
+	}
 }

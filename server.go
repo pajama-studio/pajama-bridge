@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -30,6 +31,7 @@ const prefix = "/v1/"
 const metaHeader = "Bridge-Meta"
 
 type query struct {
+	Latest  bool   `json:"latest,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Secret  string `json:"secret,omitempty"`
 	Peer    string `json:"peer,omitempty"`
@@ -40,6 +42,7 @@ type query struct {
 }
 type mailbox struct {
 	db      *bolt.DB
+	sending atomic.Int32
 	dir     string
 	uploads chan struct{}
 	waiters chan struct{}
@@ -65,20 +68,30 @@ func start(dir string, v identity) error {
 	if err := db.View(func(tx *bolt.Tx) error { return (auth{v.Name, hash([]byte(v.Token))}).verify(tx, true) }); err != nil {
 		return err
 	}
-	// An exclusive database lock also protects the staging area.
-	stage := filepath.Join(dir, "incoming")
-	if err := os.RemoveAll(stage); err != nil {
+	b, err := newMailbox(db, dir)
+	if err != nil {
 		return err
 	}
-	if err := os.Mkdir(stage, 0700); err != nil {
-		return err
-	}
-	b := &mailbox{db: db, dir: stage, changed: make(chan struct{}), uploads: make(chan struct{}, 3), waiters: make(chan struct{}, 64)}
 	ln, err := net.Listen("tcp4", v.Address)
 	if err != nil {
 		return code("listen_failed")
 	}
-	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{v.Cert}, PrivateKey: ed25519.PrivateKey(v.Key)}}}
+	return serve(b, v, ln)
+}
+func newMailbox(db *bolt.DB, dir string) (*mailbox, error) {
+	stage := filepath.Join(dir, "objects")
+	if err := prepare(db, stage); err != nil {
+		return nil, err
+	}
+	db.MaxBatchDelay = 3 * time.Millisecond
+	b := &mailbox{db: db, dir: stage, changed: make(chan struct{}), uploads: make(chan struct{}, 3), waiters: make(chan struct{}, 64)}
+	return b, nil
+}
+func hostTLS(v identity) *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{v.Cert}, PrivateKey: ed25519.PrivateKey(v.Key)}}}
+}
+func serve(b *mailbox, v identity, ln net.Listener) error {
+	cfg := hostTLS(v)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	srv := &http.Server{Handler: b, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 2 * time.Minute, WriteTimeout: 4 * time.Minute, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0), BaseContext: func(net.Listener) context.Context { return ctx }}
@@ -93,7 +106,7 @@ func start(dir string, v identity) error {
 		close(stopped)
 	}()
 	emit(map[string]any{"ready": true, "address": v.Address, "name": v.Name})
-	err = srv.Serve(tls.NewListener(ln, cfg))
+	err := srv.Serve(tls.NewListener(ln, cfg))
 	stop()
 	<-stopped
 	if err != http.ErrServerClosed {
@@ -128,7 +141,10 @@ func (b *mailbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		obj = map[string]any{"error": c}
 	}
 	if obj != nil {
-		json.NewEncoder(w).Encode(obj)
+		data, err := json.Marshal(obj)
+		if err == nil {
+			w.Write(append(data, '\n'))
+		}
 	}
 }
 func (b *mailbox) handle(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -205,7 +221,7 @@ func (b *mailbox) poll(ctx context.Context, a auth, op string, q query) (any, er
 		var rows []message
 		err := b.db.View(func(tx *bolt.Tx) error {
 			var err error
-			rows, err = list(tx, a, op != "history", q.Peer, q.After, q.Limit)
+			rows, err = list(tx, a, op != "history", q.Peer, q.After, q.Limit, q.Latest)
 			return err
 		})
 		if err != nil {
@@ -255,7 +271,8 @@ func (b *mailbox) receive(a auth, r *http.Request) (any, error) {
 	if r.ContentLength != m.Size {
 		return nil, code("size_mismatch")
 	}
-	var file *os.File
+	var object string
+	var keep bool
 	var buf bytes.Buffer
 	if m.File == "" {
 		if err := verifyCopy(&buf, r.Body, m); err != nil {
@@ -271,20 +288,47 @@ func (b *mailbox) receive(a auth, r *http.Request) (any, error) {
 		default:
 			return nil, code("busy")
 		}
-		file, err = os.CreateTemp(b.dir, "upload-")
+		object = secret() + ".blob"
+		path := filepath.Join(b.dir, object)
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
 			return nil, err
 		}
-		defer os.Remove(file.Name())
-		defer file.Close()
-		if err := verifyCopy(file, r.Body, m); err != nil {
+		defer func() {
+			if !keep {
+				os.Remove(path)
+			}
+		}()
+		err = verifyCopy(file, r.Body, m)
+		if err == nil {
+			err = file.Sync()
+		}
+		if e := file.Close(); err == nil {
+			err = e
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := syncDirectory(b.dir); err != nil {
 			return nil, err
 		}
 	}
 	var out message
-	err = b.db.Update(func(tx *bolt.Tx) error {
+	// Keep single-client latency low. Concurrent text writers share a
+	// durable commit. Batch may re-run its closure, so keep it side-effect free.
+	write := b.db.Update
+	if m.File == "" {
+		if b.sending.Add(1) > 1 {
+			write = b.db.Batch
+		}
+		defer b.sending.Add(-1)
+	}
+	err = write(func(tx *bolt.Tx) error {
 		var e error
-		out, e = commit(tx, a, m, buf.String(), file)
+		out, e = commit(tx, a, m, buf.String(), object)
+		if e == nil && object != "" {
+			keep = string(tx.Bucket(blobs).Get(key(out.Seq))) == object
+		}
 		return e
 	})
 	if err == nil {
@@ -294,12 +338,14 @@ func (b *mailbox) receive(a auth, r *http.Request) (any, error) {
 }
 func (b *mailbox) download(w http.ResponseWriter, a auth, n uint64) (any, error) {
 	var m message
+	var object string
 	err := b.db.View(func(tx *bolt.Tx) error {
 		if err := a.verify(tx, false); err != nil {
 			return err
 		}
 		var e error
 		m, e = findMessage(tx, n)
+		object = string(tx.Bucket(blobs).Get(key(n)))
 		if e != nil || m.File == "" || m.From != a.name && m.To != a.name {
 			return code("not_found")
 		}
@@ -308,12 +354,39 @@ func (b *mailbox) download(w http.ResponseWriter, a auth, n uint64) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	var f *os.File
+	if object != "" {
+		if !validObject(object) {
+			return nil, code("corrupt_data")
+		}
+		f, err = os.Open(filepath.Join(b.dir, object))
+		if err != nil {
+			return nil, code("corrupt_data")
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || info.Size() != m.Size {
+			return nil, code("corrupt_data")
+		}
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", fmt.Sprint(m.Size))
 	w.Header().Set(metaHeader, encodeMeta(m.metadata))
 	w.WriteHeader(200)
+	buf := make([]byte, chunkSize)
 	for pos := int64(0); pos < m.Size; pos += chunkSize {
-		if err := readChunk(b.db, a, n, pos, w); err != nil {
+		if f != nil {
+			if b.db.View(func(tx *bolt.Tx) error { return a.verify(tx, false) }) != nil {
+				panic(http.ErrAbortHandler)
+			}
+			part := buf[:min(int64(chunkSize), m.Size-pos)]
+			if _, err := io.ReadFull(f, part); err != nil {
+				panic(http.ErrAbortHandler)
+			}
+			if _, err := w.Write(part); err != nil {
+				panic(http.ErrAbortHandler)
+			}
+		} else if err := readChunk(b.db, a, n, pos, w); err != nil {
 			panic(http.ErrAbortHandler)
 		}
 	}

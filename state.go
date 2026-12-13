@@ -16,7 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
+
 	"strings"
 	"time"
 	"unicode"
@@ -27,7 +27,7 @@ const (
 	maxFile   = 64 << 20
 	maxText   = 64 << 10
 	chunkSize = 256 << 10
-	version   = "1"
+	version   = "0.1.0-rc.1"
 )
 
 type code string
@@ -191,4 +191,3 @@ func (v identity) clientTLS() *tls.Config {
 		return nil
 	}}
 }
-func sequence(n uint64) string { return strconv.FormatUint(n, 10) }

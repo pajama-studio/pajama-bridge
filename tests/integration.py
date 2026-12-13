@@ -15,6 +15,7 @@ class Lab:
     def __init__(self, root, binary):
         self.root = root
         self.binary = binary
+        self.lite = os.getenv("BRIDGE_LITE")
         self.server = None
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -22,7 +23,8 @@ class Lab:
 
     def process(self, actor, *args):
         env = {**os.environ, "PAJAMA_BRIDGE_HOME": str(self.root / actor)}
-        return subprocess.Popen([self.binary, *map(str, args)], env=env,
+        cmd = self.lite if self.lite and actor != "mac" else self.binary
+        return subprocess.Popen([cmd, *map(str, args)], env=env,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE)
 

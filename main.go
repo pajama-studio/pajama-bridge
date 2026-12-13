@@ -29,7 +29,7 @@ func run(args []string) (any, error) {
 			"init [--listen 127.0.0.1:47821] [--name mac]", "serve", "whoami", "invite --name win", "pair (stdin)", "devices", "revoke --name win",
 			"send --to NAME --text TEXT|- [--id ID] [--queue]", "send-file --to NAME --path FILE [--id ID] [--queue]",
 			"inbox|history|wait [--after SEQ] [--limit 1..100] [--peer NAME] (wait accepts --timeout 0..120 seconds)",
-			"get --seq SEQ --dir DIRECTORY", "sync",
+			"get --seq SEQ --dir DIRECTORY", "sync", "watch [--sync] [--after SEQ] [--peer NAME] [--timeout SECONDS]", "version", "self-test",
 		}}, nil
 	}
 	op := args[0]
@@ -37,7 +37,7 @@ func run(args []string) (any, error) {
 	flags.SetOutput(io.Discard)
 	var q query
 	var addr, to, id, body, path, folder string
-	var queue bool
+	var queue, autoSync bool
 	switch op {
 	case "init":
 		flags.StringVar(&addr, "listen", "127.0.0.1:47821", "")
@@ -53,7 +53,14 @@ func run(args []string) (any, error) {
 		} else {
 			flags.StringVar(&path, "path", "", "")
 		}
-	case "inbox", "history", "wait":
+	case "inbox", "history", "wait", "watch":
+		if op == "watch" {
+			flags.BoolVar(&autoSync, "sync", false, "")
+			flags.IntVar(&q.Timeout, "timeout", 10, "")
+		}
+		if op == "history" || op == "inbox" {
+			flags.BoolVar(&q.Latest, "latest", false, "")
+		}
 		flags.Uint64Var(&q.After, "after", 0, "")
 		flags.IntVar(&q.Limit, "limit", 50, "")
 		flags.StringVar(&q.Peer, "peer", "", "")
@@ -63,12 +70,18 @@ func run(args []string) (any, error) {
 	case "get":
 		flags.Uint64Var(&q.Seq, "seq", 0, "")
 		flags.StringVar(&folder, "dir", "", "")
-	case "pair", "serve", "devices", "whoami", "sync":
+	case "pair", "serve", "devices", "whoami", "sync", "self-test", "version", "--version":
 	default:
 		return nil, code("invalid_command")
 	}
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 		return nil, code("invalid_arguments")
+	}
+	if op == "self-test" {
+		return selfTest()
+	}
+	if op == "version" || op == "--version" {
+		return map[string]any{"version": version, "client": "full"}, nil
 	}
 	dir, err := statePath()
 	if err != nil {
@@ -115,6 +128,8 @@ func run(args []string) (any, error) {
 			return map[string]any{"id": p.ID}, err
 		}
 		return out, nil
+	case "watch":
+		return nil, c.watch(q, autoSync)
 	case "sync":
 		return c.flush()
 	default:

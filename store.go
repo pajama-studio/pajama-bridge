@@ -8,12 +8,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
 )
 
 var (
+	routing  = []byte("routing-v1")
 	devices  = []byte("devices")
 	invites  = []byte("invites")
 	messages = []byte("messages")
@@ -184,10 +186,10 @@ func findMessage(tx *bolt.Tx, n uint64) (message, error) {
 	return m, json.Unmarshal(raw, &m)
 }
 
-// Data is fully received and checked before starting a writer transaction.
-// Binding the request ID, metadata and file chunks in one commit makes a lost
+// Verified objects are durable before a writer transaction starts.
+// Binding the request ID, metadata and object reference in one commit makes a lost
 // acknowledgement safe to retry even after a process restart.
-func commit(tx *bolt.Tx, a auth, m metadata, text string, file *os.File) (message, error) {
+func commit(tx *bolt.Tx, a auth, m metadata, text, object string) (message, error) {
 	var out message
 	if err := a.verify(tx, false); err != nil {
 		return out, err
@@ -212,16 +214,13 @@ func commit(tx *bolt.Tx, a auth, m metadata, text string, file *os.File) (messag
 		return out, err
 	}
 	out = message{metadata: m, Seq: seq, From: a.name, At: time.Now().UTC(), Text: text}
-	if file != nil {
-		for pos := int64(0); pos < m.Size; pos += chunkSize {
-			buf := make([]byte, min(int64(chunkSize), m.Size-pos))
-			if _, err := file.ReadAt(buf, pos); err != nil {
-				return out, err
-			}
-			if err := tx.Bucket(blobs).Put(chunkKey(seq, pos), buf); err != nil {
-				return out, err
-			}
+	if object != "" {
+		if err := tx.Bucket(blobs).Put(key(seq), []byte(object)); err != nil {
+			return out, err
 		}
+	}
+	if err := indexMessage(tx, out); err != nil {
+		return out, err
 	}
 	if err := put(tx.Bucket(messages), key(seq), out); err != nil {
 		return out, err
@@ -249,25 +248,117 @@ func readChunk(db *bolt.DB, a auth, seq uint64, pos int64, w io.Writer) error {
 	_, err = w.Write(buf)
 	return err
 }
-func list(tx *bolt.Tx, a auth, inbox bool, peer string, after uint64, limit int) ([]message, error) {
+
+// Index the visible sequences only. A history lookup should not deserialize
+// other devices' mail. The peer in the value lets us filter before decoding.
+func route(kind, name string) []byte { return []byte(kind + name + "\x00") }
+func indexMessage(tx *bolt.Tx, m message) error {
+	b := tx.Bucket(routing)
+	for _, r := range [][3]string{{"i", m.To, m.From}, {"h", m.To, m.From}, {"h", m.From, m.To}} {
+		if err := b.Put(append(route(r[0], r[1]), key(m.Seq)...), []byte(r[2])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func list(tx *bolt.Tx, a auth, inbox bool, peer string, after uint64, limit int, latest bool) ([]message, error) {
 	if err := a.verify(tx, false); err != nil {
 		return nil, err
 	}
 	result := []message{}
-	c := tx.Bucket(messages).Cursor()
 	if after == ^uint64(0) {
 		return result, nil
 	}
-	for k, v := c.Seek(key(after + 1)); k != nil && len(result) < limit; k, v = c.Next() {
-		var m message
-		if err := json.Unmarshal(v, &m); err != nil {
+	kind := "h"
+	if inbox {
+		kind = "i"
+	}
+	prefix := route(kind, a.name)
+	c := tx.Bucket(routing).Cursor()
+	k, v := c.Seek(append(bytes.Clone(prefix), key(after+1)...))
+	step := c.Next
+	if latest {
+		// The first key of the next namespace sorts after every sequence.
+		end := bytes.Clone(prefix)
+		end[len(end)-1]++
+		k, _ = c.Seek(end)
+		if k == nil {
+			k, v = c.Last()
+		} else {
+			k, v = c.Prev()
+		}
+		step = c.Prev
+	}
+	for ; bytes.HasPrefix(k, prefix) && len(result) < limit; k, v = step() {
+		if binary.BigEndian.Uint64(k[len(prefix):]) <= after {
+			break
+		}
+		if peer != "" && string(v) != peer {
+			continue
+		}
+		m, err := findMessage(tx, binary.BigEndian.Uint64(k[len(prefix):]))
+		if err != nil {
 			return nil, err
 		}
-		incoming := m.To == a.name && (peer == "" || m.From == peer)
-		outgoing := m.From == a.name && (peer == "" || m.To == peer)
-		if incoming || (!inbox && outgoing) {
-			result = append(result, m)
+		if m.To != a.name && (inbox || m.From != a.name) {
+			return nil, code("corrupt_data")
 		}
+		result = append(result, m)
+	}
+	if latest {
+		slices.Reverse(result)
 	}
 	return result, nil
+}
+
+func validObject(name string) bool {
+	return len(name) == 69 && shaPattern.MatchString(name[:64]) && name[64:] == ".blob"
+}
+
+// The service owns the database lock during recovery. Older databases have
+// inline chunks and no route index. Build the index in a single transaction.
+// New blobs have random private names. A crash before the metadata commit
+// leaves an unreferenced file, never a visible partial download.
+func prepare(db *bolt.DB, dir string) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	used := make(map[string]bool)
+	err := db.Update(func(tx *bolt.Tx) error {
+		if tx.Bucket(routing) == nil {
+			if _, err := tx.CreateBucket(routing); err != nil {
+				return err
+			}
+			if err := tx.Bucket(messages).ForEach(func(_, v []byte) error {
+				var m message
+				if err := json.Unmarshal(v, &m); err != nil {
+					return err
+				}
+				return indexMessage(tx, m)
+			}); err != nil {
+				return err
+			}
+		}
+		return tx.Bucket(blobs).ForEach(func(k, v []byte) error {
+			if len(k) == 8 {
+				used[string(v)] = true
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return err
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if validObject(f.Name()) && !used[f.Name()] {
+			if err := os.Remove(filepath.Join(dir, f.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
