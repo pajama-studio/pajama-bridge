@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -43,19 +42,27 @@ type query struct {
 }
 type mailbox struct {
 	db      *bolt.DB
-	sending atomic.Int32
+	pending *textBatch
+	flush   sync.Mutex
 	dir     string
 	uploads chan struct{}
-	waiters chan struct{}
 	mu      sync.Mutex
-	changed chan struct{}
+	waiters map[chan struct{}]string
 }
 
-func (b *mailbox) notify() {
+// A buffered signal covers the interval between the read snapshot and
+// select. Multiple commits can be satisfied by one fresh snapshot.
+func (b *mailbox) notify(recipient string) {
 	b.mu.Lock()
-	close(b.changed)
-	b.changed = make(chan struct{})
-	b.mu.Unlock()
+	defer b.mu.Unlock()
+	for signal, name := range b.waiters {
+		if name == recipient {
+			select {
+			case signal <- struct{}{}:
+			default:
+			}
+		}
+	}
 }
 func start(dir string, v identity) error {
 	if len(v.Key) != ed25519.PrivateKeySize || hash(v.Cert) != v.Pin {
@@ -85,7 +92,7 @@ func newMailbox(db *bolt.DB, dir string) (*mailbox, error) {
 		return nil, err
 	}
 	db.MaxBatchDelay = 3 * time.Millisecond
-	b := &mailbox{db: db, dir: stage, changed: make(chan struct{}), uploads: make(chan struct{}, 3), waiters: make(chan struct{}, 64)}
+	b := &mailbox{db: db, dir: stage, uploads: make(chan struct{}, 3), waiters: make(map[chan struct{}]string)}
 	return b, nil
 }
 func hostTLS(v identity) *tls.Config {
@@ -188,7 +195,7 @@ func (b *mailbox) handle(w http.ResponseWriter, r *http.Request) (any, error) {
 			return e
 		})
 		if err == nil && op == "revoke" {
-			b.notify()
+			b.notify(q.Name)
 		}
 	case "inbox", "history", "wait":
 		return b.poll(r.Context(), a, op, q)
@@ -203,22 +210,27 @@ func (b *mailbox) poll(ctx context.Context, a auth, op string, q query) (any, er
 	if q.Limit < 1 || q.Limit > 100 || q.Timeout < 0 || q.Timeout > 120 || q.Peer != "" && !namePattern.MatchString(q.Peer) {
 		return nil, code("invalid_query")
 	}
-	if op == "wait" {
-		select {
-		case b.waiters <- struct{}{}:
-			defer func() { <-b.waiters }()
-		default:
+	var signal chan struct{}
+	var deadline <-chan time.Time
+	if op == "wait" && q.Timeout > 0 {
+		signal = make(chan struct{}, 1)
+		b.mu.Lock()
+		if len(b.waiters) >= 64 {
+			b.mu.Unlock()
 			return nil, code("busy")
 		}
-	}
-	deadline := time.NewTimer(time.Duration(q.Timeout) * time.Second)
-	defer deadline.Stop()
-	expired := false
-	for {
-		// Take the notification channel before the snapshot so commits cannot be missed.
-		b.mu.Lock()
-		signal := b.changed
+		b.waiters[signal] = a.name
 		b.mu.Unlock()
+		defer func() {
+			b.mu.Lock()
+			delete(b.waiters, signal)
+			b.mu.Unlock()
+		}()
+		timer := time.NewTimer(time.Duration(q.Timeout) * time.Second)
+		defer timer.Stop()
+		deadline = timer.C
+	}
+	for {
 		var rows []message
 		err := b.db.View(func(tx *bolt.Tx) error {
 			var err error
@@ -228,7 +240,7 @@ func (b *mailbox) poll(ctx context.Context, a auth, op string, q query) (any, er
 		if err != nil {
 			return nil, err
 		}
-		if len(rows) > 0 || op != "wait" || expired {
+		if len(rows) > 0 || deadline == nil {
 			next := q.After
 			if len(rows) > 0 {
 				next = rows[len(rows)-1].Seq
@@ -237,8 +249,8 @@ func (b *mailbox) poll(ctx context.Context, a auth, op string, q query) (any, er
 		}
 		select {
 		case <-signal:
-		case <-deadline.C:
-			expired = true
+		case <-deadline:
+			deadline = nil
 		case <-ctx.Done():
 			return nil, code("cancelled")
 		}
@@ -264,6 +276,58 @@ func verifyCopy(dst io.Writer, src io.Reader, m metadata) error {
 	}
 	return nil
 }
+
+// Text arriving during a durable commit joins the next transaction. The
+// first sender starts immediately. No timer or background goroutine is needed.
+type textBatch struct {
+	writes []func(*bolt.Tx) error
+	done   chan struct{}
+	err    error
+	split  bool
+}
+
+func (b *mailbox) writeText(fn func(*bolt.Tx) error) error {
+	b.mu.Lock()
+	group := b.pending
+	leader := group == nil
+	if leader {
+		group = &textBatch{done: make(chan struct{})}
+		b.pending = group
+	}
+	group.writes = append(group.writes, fn)
+	if len(group.writes) == 64 {
+		b.pending = nil
+	}
+	b.mu.Unlock()
+
+	if leader {
+		b.flush.Lock()
+		b.mu.Lock()
+		if b.pending == group {
+			b.pending = nil
+		}
+		b.mu.Unlock()
+		group.err = b.db.Update(func(tx *bolt.Tx) error {
+			for _, write := range group.writes {
+				if err := write(tx); err != nil {
+					// Abort this group, then let bbolt isolate a bad request.
+					group.split = len(group.writes) > 1
+					return err
+				}
+			}
+			return nil
+		})
+		b.flush.Unlock()
+		close(group.done)
+	} else {
+		<-group.done
+	}
+	if group.split {
+		return b.db.Batch(fn)
+	}
+	return group.err
+}
+
 func (b *mailbox) receive(a auth, r *http.Request) (any, error) {
 	m, err := decodeMeta(r.Header.Get(metaHeader))
 	if err != nil {
@@ -315,14 +379,9 @@ func (b *mailbox) receive(a auth, r *http.Request) (any, error) {
 		}
 	}
 	var out message
-	// Keep single-client latency low. Concurrent text writers share a
-	// durable commit. Batch may re-run its closure, so keep it side-effect free.
 	write := b.db.Update
 	if m.File == "" {
-		if b.sending.Add(1) > 1 {
-			write = b.db.Batch
-		}
-		defer b.sending.Add(-1)
+		write = b.writeText
 	}
 	err = write(func(tx *bolt.Tx) error {
 		var e error
@@ -333,7 +392,7 @@ func (b *mailbox) receive(a auth, r *http.Request) (any, error) {
 		return e
 	})
 	if err == nil {
-		b.notify()
+		b.notify(m.To)
 	}
 	return out, err
 }

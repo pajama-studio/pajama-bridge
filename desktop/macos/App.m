@@ -132,6 +132,9 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
     : NSObject <NSApplicationDelegate, UNUserNotificationCenterDelegate>
 @property(strong) NSStatusItem *bar;
 @property(strong) NSTask *server;
+@property(strong) NSTask *listener;
+@property BOOL observeInbox;
+@property int listenerTicks;
 @property(strong) NSDictionary *identity;
 @property(strong) NSMutableDictionary *prefs;
 @property(copy) NSString *status;
@@ -275,6 +278,7 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
     fflush(stdout);
     exit(ok ? 0 : 1);
   }
+  self.observeInbox = YES;
   UNUserNotificationCenter.currentNotificationCenter.delegate = self;
   [self permissions];
   [self run:@[ @"whoami" ]
@@ -294,10 +298,15 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
   [NSTimer scheduledTimerWithTimeInterval:4
                                   repeats:YES
                                     block:^(NSTimer *t) {
-                                      [self poll];
+                                      // Recover even if a lost link stalls the helper.
+                                      if (!self.listener || ++self.listenerTicks >= 5) {
+                                        [self stopListening];
+                                        [self poll];
+                                      }
                                     }];
 }
 - (void)connect:(NSDictionary *)v fresh:(BOOL)fresh {
+  [self stopListening];
   self.epoch++;
   self.identity = v;
   self.paused = NO;
@@ -350,6 +359,7 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
     if ([a runModal] != NSAlertFirstButtonReturn)
       return;
   }
+  [self stopListening];
   self.paused = YES;
   self.epoch++;
   [self stopOwned];
@@ -363,6 +373,7 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
 }
 - (void)applicationWillTerminate:(NSNotification *)note {
   self.leaving = YES;
+  [self stopListening];
   [self stopOwned];
 }
 - (void)permissions {
@@ -398,6 +409,43 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
   self.prefs[@"muted"] = @(![self.prefs[@"muted"] boolValue]);
   [self save];
   [self render];
+}
+// Wait outside the action queue. The helper only signals a change. The
+// regular inbox read owns batching, cursor persistence and notifications.
+- (void)stopListening {
+  NSTask *t = self.listener;
+  self.listener = nil;
+  if (t.running)
+    [t terminate];
+}
+- (void)listen {
+  NSNumber *after = self.prefs[@"after"];
+  if (!self.observeInbox || self.listener || self.paused || self.leaving || !after)
+    return;
+  NSTask *t = [NSTask new];
+  t.executableURL = [NSURL fileURLWithPath:tool()];
+  t.arguments = @[ @"wait", @"--after", after.stringValue, @"--limit", @"1",
+                   @"--timeout", @"15" ];
+  t.standardInput = t.standardOutput = t.standardError =
+      NSFileHandle.fileHandleWithNullDevice;
+  __weak BridgeApp *weak = self;
+  t.terminationHandler = ^(NSTask *done) {
+    // Allow adjacent records in a burst to share one notification.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_MSEC),
+                   dispatch_get_main_queue(), ^{
+                     BridgeApp *app = weak;
+                     if (app.listener != done)
+                       return;
+                     app.listener = nil;
+                     // A failed helper falls back to the reconnect timer.
+                     if (done.terminationStatus == 0)
+                       [app poll];
+                   });
+  };
+  if ([t launchAndReturnError:NULL]) {
+    self.listenerTicks = 0;
+    self.listener = t;
+  }
 }
 - (void)poll {
   if (!self.identity || self.paused || self.polling || self.leaving)
@@ -441,6 +489,7 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
          if (newlyConnected && self.panel.window.visible)
            [self paint];
          [self render];
+         [self listen];
        }];
 }
 - (void)notify:(NSArray *)rows {

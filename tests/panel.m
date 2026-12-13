@@ -88,14 +88,18 @@ int main(void) {
     waitFor(^BOOL {
       return !app.polling;
     });
+    app.observeInbox = YES;
+    [app listen];
+    assert(app.listener != nil);
     puts("READY");
     fflush(stdout);
     char c = getchar();
     assert(c == '1');
-    [app poll];
     waitFor(^BOOL {
-      return !app.polling;
+      return banners && !app.polling && app.listener;
     });
+    puts("NOTIFIED");
+    fflush(stdout);
     [app reloadPanel];
     waitFor(^BOOL {
       return p.rows.count >= 4;
@@ -130,7 +134,7 @@ int main(void) {
     [app paint];
     capture(p, @"devices.png");
     press(p, 103);
-    assert(app.paused);
+    assert(app.paused && !app.listener);
     capture(p, @"offline.png");
     puts("PAUSED");
     fflush(stdout);
@@ -142,7 +146,8 @@ int main(void) {
       return !app.polling;
     });
     assert(banners == 1 && [app.prefs[@"unread"] intValue] == 1);
-    puts("PASS native controls, loopback join/send/get, grouped notification "
+    [app stopListening];
+    puts("PASS push wakeup, native controls, loopback join/send/get, grouped notification "
          "handoff, cursor reload, detail routing, mute and offline gap");
     return 0;
   }

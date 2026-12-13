@@ -19,6 +19,10 @@ static BOOL intercept(DWORD action, const NOTIFYICONDATAW *data) {
 #define Shell_NotifyIconW intercept
 #include "../desktop/windows/tray.c"
 
+static int enabled;
+void bridge_listening(int value) { enabled = value; }
+int bridge_wait(void) { return 1; }
+
 // A tray refresh must never enter Rust or contact a peer.
 void bridge_job(int op, const WCHAR *a, size_t na, const WCHAR *b, size_t nb,
                 uint64_t seq) { abort(); }
@@ -40,5 +44,21 @@ int main(void) {
   assert(tray(NIM_MODIFY, L"Hidden message"));
   assert(!(last.uFlags & NIF_INFO) && (last.uFlags & NIF_ICON));
   assert(!last.szInfo[0]);
+  paired = online = TRUE;
+  listenForInbox();
+  assert(enabled && listener);
+  HANDLE first = listener;
+  listenForInbox();
+  assert(listener == first);
+  assert(WaitForSingleObject(listener, 5000) == WAIT_OBJECT_0);
+  collectListener();
+  assert(refresh && !listener);
+  refresh = FALSE;
+  listenForInbox();
+  paused = TRUE;
+  assert(WaitForSingleObject(listener, 5000) == WAIT_OBJECT_0);
+  collectListener();
+  listenForInbox();
+  assert(!refresh && !listener);
   return 0;
 }

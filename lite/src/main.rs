@@ -1,6 +1,8 @@
 #![cfg_attr(feature = "tray", windows_subsystem = "windows", allow(dead_code))]
 #[cfg(any(feature = "tray", test))]
 mod desktop;
+#[cfg(any(feature = "tray", test))]
+mod listener;
 #[cfg(feature = "tray")]
 #[path = "../../desktop/panel.rs"]
 mod panel;

@@ -2,6 +2,7 @@
 from integration import Lab
 from pathlib import Path
 import tempfile
+import time
 import subprocess
 import sys
 import os
@@ -60,6 +61,7 @@ with tempfile.TemporaryDirectory(prefix="ui-test-") as tmp:
         )
         assert p.stdout.readline().strip() == b"READY"
         assert lab.run("mac", "inbox")["messages"][0]["text"] == "收到，正在检查附件。"
+        sent = time.perf_counter()
         for text in ["第一轮检查已完成。", "请核对附件中的数据。"]:
             lab.run("mac", "send", "--to", "win", "--text", text)
         source = root / "测试数据.bin"
@@ -67,6 +69,10 @@ with tempfile.TemporaryDirectory(prefix="ui-test-") as tmp:
         lab.run("mac", "send-file", "--to", "win", "--path", source)
         p.stdin.write(b"1")
         p.stdin.flush()
+        assert p.stdout.readline().strip() == b"NOTIFIED"
+        print(
+            f"First send to notification handler: {(time.perf_counter()-sent)*1000:.1f} ms"
+        )
         assert p.stdout.readline().strip() == b"PAUSED"
         assert (root / "files" / source.name).read_bytes() == source.read_bytes()
         lab.run("mac", "send", "--to", "win", "--text", "已恢复连接")

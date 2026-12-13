@@ -48,9 +48,9 @@ func run(args []string) (any, error) {
 		agent = args[1]
 		args = args[2:]
 	}
-	return runAs(args, agent)
+	return runAs(args, agent, nil)
 }
-func runAs(args []string, agent string) (any, error) {
+func runAs(args []string, agent string, shared *client) (any, error) {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		return map[string]any{"version": version, "commands": []string{
 			"[--agent NAME] prompt (plain text)", "discover [--provider codex|antigravity]", "probe --provider NAME --cli PATH [--desktop]", "--agent NAME route-add|route-show|route-remove|receiver|wake|dispatch|collect (docs/RECEIVER.md)",
@@ -69,7 +69,7 @@ func runAs(args []string, agent string) (any, error) {
 			return nil, code("invalid_arguments")
 		}
 		if agent != "" {
-			if _, err := runAs([]string{"whoami"}, agent); err != nil {
+			if _, err := runAs([]string{"whoami"}, agent, shared); err != nil {
 				return nil, err
 			}
 		}
@@ -192,8 +192,15 @@ func runAs(args []string, agent string) (any, error) {
 	if agent != "" && v.Name != agent {
 		return nil, code("wrong_agent")
 	}
-	c := newClient(dir, v)
-	defer c.http.CloseIdleConnections()
+	// Scope transport reuse to a single stdio session. Recheck local
+	// permissions and identity on every call, including after re-pairing.
+	c := shared
+	if c == nil {
+		c = newClient(dir, v)
+		defer c.http.CloseIdleConnections()
+	} else if c.dir != dir || c.Address != v.Address || c.Pin != v.Pin || c.Name != v.Name || c.Token != v.Token {
+		return nil, code("identity_changed")
+	}
 	switch op {
 	case "init", "pair", "whoami":
 		return map[string]any{"name": v.Name, "address": v.Address, "host": len(v.Key) > 0}, nil
@@ -228,7 +235,7 @@ func runAs(args []string, agent string) (any, error) {
 		}
 		return result, nil
 	case "mcp":
-		return nil, mcp(agent, folder, source, desktop)
+		return nil, c.mcp(folder, source, desktop)
 	case "allow", "disallow":
 		rule.Args = params
 		return c.authorize(action, rule, op == "allow", consent)

@@ -16,16 +16,34 @@ import (
 // This local state is independent from the desktop and action worker. An
 // explicit ack is monotonic, so a stale reader cannot rewind another process.
 func (c *client) cursor(seq uint64) (any, error) {
-	db, err := bolt.Open(filepath.Join(c.dir, "cursor.db"), 0600, &bolt.Options{Timeout: time.Second})
+	path := filepath.Join(c.dir, "cursor.db")
+	readOnly := seq == 0
+	if readOnly {
+		if _, err := os.Lstat(path); os.IsNotExist(err) {
+			return map[string]any{"after": uint64(0)}, nil
+		}
+	}
+	db, err := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second, ReadOnly: readOnly})
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
 	var current uint64
-	err = db.Update(func(tx *bolt.Tx) error {
-		b, err := tx.CreateBucketIfNotExists([]byte("agent"))
-		if err != nil {
-			return err
+	access := db.Update
+	if readOnly {
+		access = db.View
+	}
+	err = access(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte("agent"))
+		if b == nil {
+			if readOnly {
+				return nil
+			}
+			var err error
+			b, err = tx.CreateBucket([]byte("agent"))
+			if err != nil {
+				return err
+			}
 		}
 		k := []byte("after")
 		if v := b.Get(k); len(v) == 8 {
@@ -76,7 +94,7 @@ func (t toolSpec) schema() any {
 	}
 	return map[string]any{"name": "bridge_" + strings.ReplaceAll(t.name, "-", "_"), "description": t.description, "inputSchema": map[string]any{"type": "object", "properties": props, "required": strings.Fields(t.required), "additionalProperties": false}}
 }
-func toolCall(agent, folder, source string, t toolSpec, args map[string]json.RawMessage) (any, error) {
+func (c *client) toolCall(folder, source string, t toolSpec, args map[string]json.RawMessage) (any, error) {
 	invalid := code("invalid_arguments")
 	for _, k := range strings.Fields(t.required) {
 		if _, ok := args[k]; !ok {
@@ -87,7 +105,7 @@ func toolCall(agent, folder, source string, t toolSpec, args map[string]json.Raw
 		args["timeout"] = json.RawMessage("15")
 	}
 	if (t.name == "wait" || t.name == "inbox") && args["after"] == nil {
-		cursor, err := runAs([]string{"cursor"}, agent)
+		cursor, err := runAs([]string{"cursor"}, c.Name, c)
 		if err != nil {
 			return nil, err
 		}
@@ -97,7 +115,7 @@ func toolCall(agent, folder, source string, t toolSpec, args map[string]json.Raw
 		if len(args) > len(t.keys()) {
 			return nil, invalid
 		}
-		return desktopCall(agent, t.name, args)
+		return desktopCall(c.Name, t.name, args)
 	}
 	cli := []string{t.name}
 	if t.name == "dispatch" || t.name == "collect" {
@@ -148,7 +166,7 @@ func toolCall(agent, folder, source string, t toolSpec, args map[string]json.Raw
 	if len(args) != 0 {
 		return nil, invalid
 	}
-	return runAs(cli, agent)
+	return runAs(cli, c.Name, c)
 }
 
 type rpcRequest struct {
@@ -162,7 +180,7 @@ type rpcRequest struct {
 	} `json:"params"`
 }
 
-func mcp(agent, folder, source string, desktop bool) error {
+func (c *client) mcp(folder, source string, desktop bool) error {
 	if folder != "" {
 		info, err := os.Lstat(folder)
 		if !filepath.IsAbs(folder) || err != nil || !info.IsDir() {
@@ -222,7 +240,7 @@ func mcp(agent, folder, source string, desktop bool) error {
 				default:
 					protocol = "2025-06-18"
 				}
-				result = map[string]any{"protocolVersion": protocol, "capabilities": map[string]any{"tools": map[string]bool{"listChanged": false}}, "serverInfo": map[string]any{"name": "pajama-bridge", "version": version}, "instructions": guideFor(agent)}
+				result = map[string]any{"protocolVersion": protocol, "capabilities": map[string]any{"tools": map[string]bool{"listChanged": false}}, "serverInfo": map[string]any{"name": "pajama-bridge", "version": version}, "instructions": guideFor(c.Name)}
 				initialized = true
 			case "ping":
 				result = map[string]any{}
@@ -242,7 +260,7 @@ func mcp(agent, folder, source string, desktop bool) error {
 				if args == nil {
 					args = map[string]json.RawMessage{}
 				}
-				out, err := toolCall(agent, folder, source, t, args)
+				out, err := c.toolCall(folder, source, t, args)
 				if err != nil {
 					fields, ok := out.(map[string]any)
 					if !ok {

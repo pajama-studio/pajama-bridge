@@ -1,5 +1,5 @@
-// Native notification-area shell. All networking and storage stay on a
-// single worker. Only the window thread owns controls and Shell_NotifyIcon.
+// Native notification-area shell. A read-only listener wakes the single
+// state writer. Only the window thread owns controls and Shell_NotifyIcon.
 #define UNICODE
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
@@ -32,6 +32,7 @@ enum {
   OPEN
 };
 #define ICON_MSG (WM_APP + 4)
+#define INBOX_READY (WM_APP + 5)
 #define ITEM_LENGTH 300
 #define N 65536
 static HWND window;
@@ -41,7 +42,7 @@ static HFONT font;
 static UINT explorerRestart;
 static BOOL paused, paired, muted, closing, refresh, markRead;
 static int unread;
-static HANDLE worker;
+static HANDLE worker, listener;
 static unsigned ticks;
 static struct {
   int op;
@@ -121,6 +122,7 @@ static DWORD WINAPI work(void *unused) {
   (void)unused;
   bridge_job(task.op, task.a, wcslen(task.a), task.b, wcslen(task.b), task.seq);
   SecureZeroMemory(&task, sizeof(task));
+  PostMessageW(window, INBOX_READY, 0, 0);
   return 0;
 }
 static HICON makeIcon(BOOL alert) {
@@ -212,6 +214,36 @@ static void schedule(int op, const WCHAR *path) {
   if (!worker)
     statusText(L"无法启动工作线程");
 }
+extern int bridge_wait(void);
+extern void bridge_listening(int enabled);
+
+static DWORD WINAPI waitForInbox(LPVOID unused) {
+  (void)unused;
+  DWORD ready = (DWORD)bridge_wait();
+  if (window)
+    PostMessageW(window, INBOX_READY, 0, 0);
+  return ready;
+}
+static void listenForInbox(void) {
+  if (listener || !online || !paired || paused || closing)
+    return;
+  bridge_listening(1);
+  listener = CreateThread(NULL, 0, waitForInbox, NULL, 0, NULL);
+  if (!listener)
+    bridge_listening(0);
+  ticks = 0;
+}
+static void collectListener(void) {
+  if (!listener || WaitForSingleObject(listener, 0) != WAIT_OBJECT_0)
+    return;
+  DWORD ready = 0;
+  GetExitCodeThread(listener, &ready);
+  CloseHandle(listener);
+  listener = NULL;
+  ticks = 0;
+  if (ready && !paused && !closing)
+    refresh = TRUE;
+}
 static void finish(void) {
   CloseHandle(worker);
   worker = NULL;
@@ -267,6 +299,7 @@ static void finish(void) {
       rebuild();
   }
   update();
+  listenForInbox();
   if (result.notice[0] && !tray(NIM_MODIFY, result.notice))
     statusText(L"通知派发失败，未读记录仍保留");
 }
@@ -329,6 +362,7 @@ static void action(int id) {
     return;
   }
   if (id == QUIT) {
+    bridge_listening(0);
     if (worker) {
       closing = TRUE;
       ShowWindow(window, SW_HIDE);
@@ -350,9 +384,10 @@ static void action(int id) {
       return;
     }
     paused = !paused;
-    if (paused)
+    if (paused) {
+      bridge_listening(0);
       text(STATUS, L"已断开   ·   本机身份已保留");
-    else {
+    } else {
       text(STATUS, L"正在重新连接…");
       schedule(1, NULL);
     }
@@ -434,7 +469,9 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     else if (lp == WM_RBUTTONUP)
       menu();
     return 0;
+  case INBOX_READY:
   case WM_TIMER:
+    collectListener();
     if (worker && WaitForSingleObject(worker, 0) == WAIT_OBJECT_0) {
       finish();
       return 0;
@@ -444,7 +481,9 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         markRead = FALSE;
         refresh = FALSE;
         schedule(7, NULL);
-      } else if (refresh || ++ticks >= 40) {
+      } else if (refresh || (msg == WM_TIMER && ++ticks >= (listener ? 200u : 40u))) {
+        if (listener && ticks >= 200u)
+          bridge_listening(0);
         ticks = 0;
         refresh = FALSE;
         schedule(IsWindowVisible(h) ? 1 : 0, NULL);
@@ -459,6 +498,9 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     ShowWindow(h, SW_HIDE);
     return 0;
   case WM_DESTROY:
+    bridge_listening(0);
+    if (listener)
+      CloseHandle(listener);
     tray(NIM_DELETE, NULL);
     PostQuitMessage(0);
     return 0;

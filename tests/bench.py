@@ -1,4 +1,5 @@
 """macOS local benchmark. Real HTTPS peers, aggregate data only. Requires ps."""
+import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import http.client
@@ -9,7 +10,6 @@ from pathlib import Path
 import ssl
 import statistics
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -28,7 +28,7 @@ def stats(times, elapsed):
     }
 
 
-def measure(lab):
+def measure(lab, serial=0):
     run = lab.run
     run("mac", "init", "--listen", lab.address)
     lab.start()
@@ -70,6 +70,11 @@ def measure(lab):
             durations.append(clock() - t)
         conn.close()
         return durations
+
+    if serial:
+        start = clock()
+        timings = raw_worker("serial", serial)
+        return stats(timings, clock() - start)
 
     t = clock()
     durations = []
@@ -151,9 +156,13 @@ def measure(lab):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--serial", type=int, default=0)
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="bridge-perf-") as folder:
-        lab = Lab(Path(folder), Path(sys.argv[1]).resolve(strict=True))
+        lab = Lab(Path(folder), args.binary.resolve(strict=True))
         try:
-            print(json.dumps(measure(lab), indent=2))
+            print(json.dumps(measure(lab, args.serial), indent=2))
         finally:
             lab.stop()

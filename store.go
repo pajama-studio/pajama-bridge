@@ -272,6 +272,12 @@ func readChunk(db *bolt.DB, a auth, seq uint64, pos int64, w io.Writer) error {
 // Index the visible sequences only. A history lookup should not deserialize
 // other devices' mail. The peer in the value lets us filter before decoding.
 func route(kind, name string) []byte { return []byte(kind + name + "\x00") }
+
+// Keep a zero terminator so reverse scans can seek past any request ID,
+// including an ID whose last byte is 0xff.
+func replies(name string, request uint64) []byte {
+	return append(binary.BigEndian.AppendUint64(route("r", name), request), 0)
+}
 func indexMessage(tx *bolt.Tx, m message) error {
 	b := tx.Bucket(routing)
 	for _, r := range [][3]string{{"i", m.To, m.From}, {"h", m.To, m.From}, {"h", m.From, m.To}} {
@@ -279,7 +285,12 @@ func indexMessage(tx *bolt.Tx, m message) error {
 			return err
 		}
 	}
-	return nil
+	if m.ReplyTo != 0 {
+		if err := b.Put(append(replies(m.To, m.ReplyTo), key(m.Seq)...), []byte(m.From)); err != nil {
+			return err
+		}
+	}
+	return b.SetSequence(m.Seq)
 }
 func list(tx *bolt.Tx, a auth, inbox bool, peer string, after uint64, limit int, latest bool, reply uint64) ([]message, error) {
 	if err := a.verify(tx, false); err != nil {
@@ -294,6 +305,9 @@ func list(tx *bolt.Tx, a auth, inbox bool, peer string, after uint64, limit int,
 		kind = "i"
 	}
 	prefix := route(kind, a.name)
+	if inbox && reply != 0 {
+		prefix = replies(a.name, reply)
+	}
 	c := tx.Bucket(routing).Cursor()
 	k, v := c.Seek(append(bytes.Clone(prefix), key(after+1)...))
 	step := c.Next
@@ -348,18 +362,26 @@ func prepare(db *bolt.DB, dir string) error {
 	}
 	used := make(map[string]bool)
 	err := db.Update(func(tx *bolt.Tx) error {
-		if tx.Bucket(routing) == nil {
-			if _, err := tx.CreateBucket(routing); err != nil {
-				return err
-			}
-			if err := tx.Bucket(messages).ForEach(func(_, v []byte) error {
+		// Previous versions left the routing sequence at zero. Reindex
+		// only messages not covered by this version, also after downgrade.
+		index, err := tx.CreateBucketIfNotExists(routing)
+		if err != nil {
+			return err
+		}
+		rows := tx.Bucket(messages)
+		if index.Sequence() < rows.Sequence() {
+			cur := rows.Cursor()
+			for k, v := cur.Seek(key(index.Sequence() + 1)); k != nil; k, v = cur.Next() {
 				var m message
 				if err := json.Unmarshal(v, &m); err != nil {
 					return err
 				}
-				return indexMessage(tx, m)
-			}); err != nil {
-				return err
+				if !bytes.Equal(k, key(m.Seq)) {
+					return code("corrupt_data")
+				}
+				if err := indexMessage(tx, m); err != nil {
+					return err
+				}
 			}
 		}
 		return tx.Bucket(blobs).ForEach(func(k, v []byte) error {

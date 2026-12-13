@@ -185,6 +185,10 @@ pub fn request(v: &Value, op: &str, meta: &str, size: u64, mut src: impl Read) -
         .with_no_client_auth();
     let mut tls = ClientConnection::new(Arc::new(config), a.ip().into()).code(BAD)?;
     let mut sock = TcpStream::connect_timeout(&a, Duration::from_secs(5)).code(NET)?;
+    #[cfg(feature = "tray")]
+    if op == "wait" {
+        listener::register_wait(&sock)?;
+    }
     sock.set_nodelay(true).code(NET)?;
     sock.set_read_timeout(Some(Duration::from_secs(5)))
         .code(NET)?;

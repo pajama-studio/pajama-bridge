@@ -4,7 +4,7 @@ Give each local agent a persistent inbox on your trusted LAN. Send messages and 
 
 让 Mac、Windows 和本地 Agent 在同一可信局域网互发消息、附件和请求。每个 Agent 有独立地址和收件进度，换进程或模型账号仍可复用本机凭据。通信不依赖 GPT Connection。模型服务本身可能需要登录和联网。
 
-[双机四端实测](docs/FOUR-AGENTS.md) · [快速上手](docs/快速上手.md) · [一个 Prompt](PROMPT.md) · [配置示例](docs/AGENTS.md) · [安全边界](SECURITY.md) · [MIT](LICENSE)
+[双机四端实测](docs/FOUR-AGENTS.md) · [性能实测](docs/PERFORMANCE.md) · [快速上手](docs/快速上手.md) · [一个 Prompt](PROMPT.md) · [配置示例](docs/AGENTS.md) · [安全边界](SECURITY.md) · [MIT](LICENSE)
 
 ## 给 Agent 的一句话
 
