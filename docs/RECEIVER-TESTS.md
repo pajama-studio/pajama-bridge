@@ -1,6 +1,6 @@
 # 多 Agent 接收器复测
 
-**2026-12-13 · 本地开发分支 `codex/local-agent-receiver`，程序与协议回归截至 `e39bf52`。** 对照 [MULTI-AGENT-ACCEPTANCE](MULTI-AGENT-ACCEPTANCE.md)（`965f409`、`84e8bf4`）。配置见[接收器说明](RECEIVER.md)。
+**2026-12-13 · 本地开发分支 `codex/local-agent-receiver`，可执行程序源码 `e39bf52`，文档和跨接口测试在后续提交补充。** 对照 [MULTI-AGENT-ACCEPTANCE](MULTI-AGENT-ACCEPTANCE.md)（`965f409`、`84e8bf4`）。配置见[接收器说明](RECEIVER.md)。
 
 ## 最重要的结论
 
@@ -50,6 +50,8 @@
 
 [tests/agents.py](../tests/agents.py) 单独启动四个普通 stdio MCP 进程，使用 mac-codex、mac-anti、win-codex、win-anti 四个地址。逐个核对本地身份、MCP 初始化说明、`bridge --agent NAME prompt` 和 [PROMPT.md](../PROMPT.md) 一致，说明中不含配对邀请。12 个方向各发送一次请求、一次同 ID 重试、一次关联回信和一个中文名 65,536 字节随机附件。12 份附件逐字节相符，信箱共 36 条，每个地址只能看到与自身有关的 18 条。此为真实进程和协议覆盖，没有启动四个模型。
 
+另加两个与产品无关的地址 `reviewer` 和 `planner`。前者只用本机 JSON CLI，每条命令独立启动，后者是独立 stdio MCP 进程。两边各主动发出一条请求、按序号回信，四条历史顺序一致。命令行端在新进程恢复游标后准确取得反向请求。未配对时索取带身份的提示返回 `not_configured`。测试程序按提示覆盖接口，没有用真实第三方模型评估阅读理解。
+
 另外，Go 竞态测试连续 3 轮通过，含桌面主会话限制、同一请求同时争用 4 个来源、错误回合完成事件和 UTF-8 结果上限。`go vet` 在 Mac 及 Windows 目标通过。`go mod verify` 和 `actionlint` 通过。工作流增加隔离接收器测试，本轮没有推送或运行 GitHub Actions。
 
 Go 完整版和 Rust Lite 各跑 48 次并发发送（24 文件、8 个工作线程）、12 次同 ID 竞态、分页、证书固定、持久撤销、断线补发和 1 MiB 上传到 65,536 字节时中断恢复。常规 MCP 的 14 个工具、1 MiB 文件、游标重开及固定任务授权回归通过。新接收器没有改动 Lite 协议或桌面 UI。
@@ -57,10 +59,10 @@ Go 完整版和 Rust Lite 各跑 48 次并发发送（24 文件、8 个工作线
 | Go 完整版原始程序 | 字节 | 验证范围 |
 |---|---:|---|
 | macOS arm64 | 7,540,258 | 原生自检、协议与本地 CLI 测试 |
-| macOS amd64 | 8,125,280 | 交叉编译与路径、大小检查 |
+| macOS amd64 | 8,125,280 | 交叉编译，Apple Silicon 通过 Rosetta 转译跑自检、提示词、四地址、跨接口与接收器协议测试，尚未在 Intel 硬件运行 |
 | Windows amd64 | 8,320,000 | 交叉编译与路径、大小检查 |
 
-构建沿用 `CGO_ENABLED=0`、`-trimpath -buildvcs=false -ldflags="-s -w -buildid="` 和 8,900,000 字节门槛。开发分支保留仓库原版本常量，判断功能以提交和 `bridge help` 为准。这些都是隔离验证文件，没有替换用户安装包或发布标签。
+构建沿用 `CGO_ENABLED=0`、`-trimpath -buildvcs=false -ldflags="-s -w -buildid="` 和 8,900,000 字节门槛。开发分支保留仓库原版本常量，判断功能以提交和 `bridge help` 为准。这些都是隔离验证文件，没有替换用户安装包或发布标签。三份 Agent 预览 ZIP 按白名单独立打包，解压后复核可执行文件和提示词。Mac 另从源码构建完整应用，临时签名、菜单和图标自检通过。首次尝试用普通调试路径编出的 Lite 被路径检查拒绝，已使用标准构建参数重建，预览包仅含完整版 CLI。
 
 ## 复跑
 

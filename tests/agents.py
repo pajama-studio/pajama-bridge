@@ -1,4 +1,4 @@
-"""Two independent JSON-RPC processes, isolated identities and fixed actions."""
+"""Isolated MCP and CLI identities, onboarding, routing and fixed actions."""
 from itertools import permutations
 import json
 import os
@@ -105,11 +105,67 @@ def all_pairs():
     )
 
 
+def generic_cli():
+    """No provider, SDK, product login or MCP client on the reviewer's side."""
+
+    def reviewer(*args, **kwargs):
+        return lab.run("pc", "--agent", "reviewer", *args, **kwargs)
+
+    reviewer("prompt", error="not_configured")
+    invite = lab.run("mac", "invite", "--name", "reviewer")["invite"]
+    reviewer("pair", data=invite.encode())
+    lab.run("mac", "agent-add", "--name", "planner")
+    folder = lab.root / "planner"
+    folder.mkdir()
+    planner = Peer("planner", folder)
+    try:
+        assert reviewer("whoami")["name"] == "reviewer"
+        assert "planner" in {
+            d["name"] for d in reviewer("devices")["devices"] if not d["revoked"]
+        }
+        req = reviewer("request", "--to", "planner", "--id", "one", "--text", "PB7")
+        assert planner.call("inbox")["messages"] == [req]
+        rep = planner.call("reply", to="reviewer", seq=req["seq"], id="r1", text="PB7")
+        assert reviewer("result", "--seq", req["seq"], "--timeout", 1)["messages"] == [
+            rep
+        ]
+        assert rep["from"] == "planner" and rep["reply_to"] == req["seq"]
+        reviewer("ack", "--seq", rep["seq"])
+        rev = planner.call("request", to="reviewer", id="two", text="PB8")
+        after = reviewer("cursor")["after"]
+        page = reviewer("wait", "--after", after, "--timeout", 1)
+        assert page["messages"] == [rev]
+        ack = reviewer(
+            "reply",
+            "--to",
+            rev["from"],
+            "--seq",
+            rev["seq"],
+            "--text",
+            "PB8",
+            "--id",
+            "r2",
+        )
+        assert planner.call("result", seq=rev["seq"])["messages"] == [ack]
+        assert reviewer("history", "--peer", "planner")["messages"] == [
+            req,
+            rep,
+            rev,
+            ack,
+        ]
+    finally:
+        planner.close()
+    print(
+        "PASS provider-neutral JSON CLI <-> MCP, per-command restart, two correlated replies"
+    )
+
+
 def exercise():
     run = lab.run
     run("mac", "init", "--listen", lab.address)
     lab.start()
     all_pairs()
+    generic_cli()
     for name in ("codex", "anti", "observer"):
         run("mac", "agent-add", "--name", name)
         (lab.root / name).mkdir()
