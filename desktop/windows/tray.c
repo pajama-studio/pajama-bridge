@@ -36,7 +36,7 @@ enum {
 #define N 65536
 static HWND window;
 static HINSTANCE instance;
-static HICON normalIcon, unreadIcon;
+static HICON normalIcon, unreadIcon, panelIcon;
 static HFONT font;
 static UINT explorerRestart;
 static BOOL paused, paired, muted, closing, refresh, markRead;
@@ -51,8 +51,9 @@ static struct {
 static struct {
   WCHAR status[ITEM_LENGTH], error[ITEM_LENGTH], notice[ITEM_LENGTH],
       info[ITEM_LENGTH], folder[32768];
-  WCHAR peers[64][40], files[50][ITEM_LENGTH], *rows[50], devices[2048];
-  int rowCount, peersN, filesN, paired, muted, unread, clear, hasHistory;
+  WCHAR peers[64][40], *rows[50], devices[2048];
+  BOOL attachment[50];
+  int rowCount, peersN, paired, muted, unread, clear, hasHistory;
   uint64_t ids[50], noticeID;
 } result;
 static uint64_t ids[50];
@@ -80,6 +81,8 @@ void tray_item(int tag, const WCHAR *value, uint64_t n) {
     }
     break;
   case 4:
+    if (result.rowCount < 50)
+      result.attachment[result.rowCount] = TRUE;
     break;
   case 5:
     result.noticeID = n;
@@ -159,7 +162,7 @@ static BOOL tray(DWORD action, const WCHAR *notice) {
                    paused ? L"  ·  已断开" : L"");
   if (notice && *notice && !muted) {
     d.uFlags |= NIF_INFO;
-    d.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+    d.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME | NIIF_NOSOUND;
     cp(d.szInfoTitle, L"Pajama Bridge");
     cp(d.szInfo, notice);
   }
@@ -203,7 +206,7 @@ static void schedule(int op, const WCHAR *path) {
   }
   if (op == 5)
     task.seq = focusSeq;
-  if (op > 1 && op != 7 && op != 9)
+  if (op == 2 || op == 3 || op == 4 || op == 5 || op == 8)
     statusText(L"处理中…");
   worker = CreateThread(NULL, 0, work, NULL, 0, NULL);
   if (!worker)
@@ -223,6 +226,7 @@ static void finish(void) {
   unread = result.unread;
   if (result.folder[0])
     ShellExecuteW(window, L"open", result.folder, NULL, NULL, SW_SHOWNORMAL);
+
   if (result.info[0])
     statusText(result.info);
   if (result.clear) {
@@ -248,6 +252,7 @@ static void finish(void) {
     for (int i = 0; i < count; i++) {
       rows[i] = result.rows[i];
       ids[i] = result.ids[i];
+      attachment[i] = result.attachment[i];
     }
     peerCount = result.peersN;
     memcpy(peers, result.peers, sizeof(peers));
@@ -417,6 +422,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return (LRESULT)editBrush;
   case ICON_MSG:
     if (lp == NIN_BALLOONUSERCLICK) {
+      statusText(L"");
       page = 1;
       for (int i = 0; i < count; i++)
         if (ids[i] == noticeSeq)
@@ -478,6 +484,8 @@ void tray_main(void) {
                      (area.bottom - area.top - 40) * 96 / 544));
   setTheme();
   normalIcon = makeIcon(FALSE);
+  panelIcon = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(101), IMAGE_ICON,
+                                256, 256, 0);
   unreadIcon = makeIcon(TRUE);
   explorerRestart = RegisterWindowMessageW(L"TaskbarCreated");
   WNDCLASSW cls = {0};
@@ -523,6 +531,8 @@ void tray_main(void) {
   free(selected);
   for (int i = 0; i < count; i++)
     free(rows[i]);
+  if (panelIcon)
+    DestroyIcon(panelIcon);
   DestroyIcon(normalIcon);
   DestroyIcon(unreadIcon);
   CloseHandle(single);

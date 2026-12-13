@@ -1,10 +1,11 @@
 package main
 
 import (
-	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func configBase() (string, error) {

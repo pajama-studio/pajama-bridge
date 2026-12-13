@@ -4,7 +4,8 @@ extern void pb_draw(int, int, int, int, int, int,
                     void (*)(int, int, int, int, int, int, unsigned, unsigned,
                              const WCHAR *));
 extern int pb_route(int, int);
-static int dpi, page = 1, offset, count, peerCount, focusIndex = -1;
+static int dpi, page = 1, offset, count, peerCount;
+static BOOL attachment[50], selectedAttachment;
 static BOOL dark, online;
 static WCHAR *rows[50], *selected;
 static WCHAR peers[64][40], feedback[ITEM_LENGTH], connection[ITEM_LENGTH],
@@ -57,8 +58,8 @@ static void renderCanvas(HDC dc) {
     if (m->kind == 0)
       roundBox(dc, r, m->bg, m->id < 0 ? 0 : 25);
     if (m->kind == 5)
-      DrawIconEx(dc, r.left, r.top, normalIcon, r.right - r.left,
-                 r.bottom - r.top, 0, NULL, DI_NORMAL);
+      DrawIconEx(dc, r.left, r.top, panelIcon ? panelIcon : normalIcon,
+                 r.right - r.left, r.bottom - r.top, 0, NULL, DI_NORMAL);
     if (m->kind == 1 || m->kind == 2 || m->kind == 12) {
       drawLabel(dc, r, m->id == FEEDBACK ? feedback : m->label, m->fg,
                 m->kind == 2    ? 2
@@ -171,7 +172,7 @@ static void chooseRow(int index) {
   free(selected);
   selected = _wcsdup(rows[index]);
   focusSeq = ids[index];
-  focusIndex = index;
+  selectedAttachment = attachment[index];
   page = 6;
 }
 static void rebuild(void) {
@@ -188,8 +189,7 @@ static void rebuild(void) {
     offset = 0;
   int flags = (paired ? 1 : 0) | (paused ? 2 : 0) | (muted ? 16 : 0) |
               (dark ? 32 : 0) | (online ? 64 : 0);
-  pb_draw(flags, page, unread, count, offset,
-          selected && wcsstr(selected, L"\r\n文件  ") != NULL, node);
+  pb_draw(flags, page, unread, count, offset, selectedAttachment, node);
   RedrawWindow(window, NULL, NULL,
                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
   if (GetForegroundWindow() == window)

@@ -46,7 +46,15 @@ type metadata struct {
 }
 
 func (m metadata) check() error {
-	if m.Kind != "" && m.Kind != "request" && m.Kind != "reply" || m.Action != "" && (m.Kind != "request" || !namePattern.MatchString(m.Action)) || (m.ReplyTo != 0) != (m.Kind == "reply") || m.Kind != "" && m.File != "" {
+	switch m.Kind {
+	case "", "request", "reply":
+	default:
+		return code("invalid_request")
+	}
+	if m.Action != "" && (m.Kind != "request" || !namePattern.MatchString(m.Action)) {
+		return code("invalid_request")
+	}
+	if (m.ReplyTo != 0) != (m.Kind == "reply") || m.Kind != "" && m.File != "" {
 		return code("invalid_request")
 	}
 	if !idPattern.MatchString(m.ID) || !namePattern.MatchString(m.To) || !shaPattern.MatchString(m.SHA) || m.Size < 0 {

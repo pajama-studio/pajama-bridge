@@ -103,19 +103,49 @@ pub struct Response {
 }
 
 pub fn addr(s: &str) -> R<SocketAddr> {
-    if let Ok(SocketAddr::V4(a)) = s.parse::<SocketAddr>() {
-        if (a.ip().is_private() || a.ip().is_loopback()) && a.port() != 0 && s == a.to_string() {
-            return Ok(SocketAddr::V4(a));
-        }
+    if let Ok(SocketAddr::V4(a)) = s.parse::<SocketAddr>()
+        && (a.ip().is_private() || a.ip().is_loopback())
+        && a.port() != 0
+        && s == a.to_string()
+    {
+        return Ok(SocketAddr::V4(a));
     }
     Err("invalid_address_or_name")
 }
 const NET: &str = "network_error";
 const BAD: &str = "bad_response";
 
-fn read_json(r: Reader) -> R<Value> {
-    // HTTP/1.0 with Connection: close. No redirect resolution or system proxy.
-    serde_json::from_reader(r.take(48 << 20)).map_err(|_| BAD)
+fn read_json(r: impl Read, size: Option<u64>) -> R<Value> {
+    // Do not wait for TLS EOF after a complete length-delimited response.
+    const LIMIT: u64 = 48 << 20;
+    let n = size.unwrap_or(LIMIT);
+    if n > LIMIT {
+        return Err(BAD);
+    }
+    let mut body = r.take(n);
+    let value = serde_json::from_reader(&mut body).map_err(|_| BAD)?;
+    if size.is_some() && body.limit() != 0 {
+        return Err(BAD);
+    }
+    Ok(value)
+}
+
+#[test]
+fn exact_length_even_if_peer_resets_after_reply() {
+    let json = br#"{"error":"unauthorized"}"#;
+    let n = json.len() as u64;
+    struct Reset;
+    impl Read for Reset {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::ConnectionReset.into())
+        }
+    }
+    let broken = Reset;
+    let v = read_json(json.as_slice().chain(broken), Some(n)).unwrap();
+    assert_eq!(server_error(&v), "unauthorized");
+    assert_eq!(read_json(json.as_slice(), Some(n + 1)), Err(BAD));
+    assert_eq!(read_json(json.as_slice(), Some(n - 1)), Err(BAD));
+    assert_eq!(read_json(json.as_slice(), Some(u64::MAX)), Err(BAD));
 }
 fn server_error(v: &Value) -> &'static str {
     const CODES: &[&str] = &[
@@ -221,7 +251,7 @@ pub fn request(v: &Value, op: &str, meta: &str, size: u64, mut src: impl Read) -
         }
     }
     if resp.code != Some(200) {
-        return Err(server_error(&read_json(r)?));
+        return Err(server_error(&read_json(r, size)?));
     }
     Ok(Response {
         body: r,
@@ -231,7 +261,8 @@ pub fn request(v: &Value, op: &str, meta: &str, size: u64, mut src: impl Read) -
 }
 pub fn call(v: &Value, op: &str, q: &Value) -> R<Value> {
     let data = q.to_string();
-    read_json(request(v, op, "", data.len() as u64, data.as_bytes())?.body)
+    let response = request(v, op, "", data.len() as u64, data.as_bytes())?;
+    read_json(response.body, response.size)
 }
 pub fn send(v: &Value, m: &Value, mut source: impl Read + Seek) -> R<Value> {
     let header = encode(m);
@@ -245,7 +276,8 @@ pub fn send(v: &Value, m: &Value, mut source: impl Read + Seek) -> R<Value> {
             }
             Err("busy") if i < 6 => std::thread::sleep(Duration::from_millis(50 << i)),
             result => {
-                let reply = read_json(result?.body)?;
+                let response = result?;
+                let reply = read_json(response.body, response.size)?;
                 for k in ["id", "to", "file", "size", "sha256"] {
                     if reply[k] != m[k] {
                         return Err(BAD);

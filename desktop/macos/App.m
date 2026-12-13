@@ -43,9 +43,7 @@ static NSString *describe(NSString *code) {
     @"already_running" : @"信箱已由其他进程启动",
     @"not_configured" : @"尚未配置"
   };
-  return [NSString
-      stringWithFormat:@"%@  (%@)",
-                       m[code] ?: @"操作未完成，请检查输入和本机磁盘", code];
+  return m[code] ?: @"操作未完成，请检查输入和本机磁盘";
 }
 static NSArray *addresses(void) {
   NSMutableOrderedSet *out = [NSMutableOrderedSet orderedSet];
@@ -88,18 +86,6 @@ static void explain(NSString *title, NSString *detail) {
   [a addButtonWithTitle:@"好"];
   [a runModal];
 }
-static NSString *ask(NSString *title, NSString *detail, NSString *initial,
-                     BOOL secure) {
-  NSAlert *a = panel(title, detail);
-  NSTextField *input = secure ? [NSSecureTextField new] : [NSTextField new];
-  input.frame = NSMakeRect(0, 0, 380, 28);
-  input.stringValue = initial;
-  a.accessoryView = input;
-  [a addButtonWithTitle:@"继续"];
-  [a addButtonWithTitle:@"取消"];
-  a.window.initialFirstResponder = input;
-  return [a runModal] == NSAlertFirstButtonReturn ? input.stringValue : nil;
-}
 static NSString *choose(NSString *title, NSString *detail, NSArray *values,
                         NSString *action) {
   if (!values.count) {
@@ -141,6 +127,7 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
              : @{@"error" : @"invalid_response"};
 }
 
+#import "Panel.h"
 @interface BridgeApp
     : NSObject <NSApplicationDelegate, UNUserNotificationCenterDelegate>
 @property(strong) NSStatusItem *bar;
@@ -152,9 +139,12 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
 @property(strong) dispatch_queue_t queue;
 @property BOOL paused, polling, check, leaving;
 @property int epoch;
+@property(strong) Panel *panel;
+@property(strong) NSMenu *quick;
 @end
 
 @implementation BridgeApp
+#include "Actions.h"
 - (NSString *)stateFile {
   return [root() stringByAppendingPathComponent:@"mac-desktop.plist"];
 }
@@ -178,7 +168,7 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
       input:input
        then:^(NSDictionary *r) {
          if (r[@"error"]) {
-           explain(@"未能完成", describe(r[@"error"]));
+           [self feedback:describe(r[@"error"])];
            return;
          }
          done(r);
@@ -218,52 +208,15 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
         symbol:nil
         action:NULL];
   [menu addItem:NSMenuItem.separatorItem];
-  if (!self.identity) {
-    [self add:menu
-         title:@"创建 Mac 信箱…"
-        symbol:@"network"
-        action:@selector(setup)];
-    [self add:menu title:@"用邀请加入…" symbol:@"link" action:@selector(join)];
-  } else {
-    if (!self.paused) {
-      [self add:menu
-           title:n ? [NSString stringWithFormat:@"收件箱 · %ld 条未读", (long)n]
-                   : @"收件箱与历史…"
-          symbol:@"tray"
-          action:@selector(history)];
-      [self add:menu
-           title:@"发送消息…"
-          symbol:@"paperplane"
-          action:@selector(message)];
-      [self add:menu
-           title:@"发送文件…"
-          symbol:@"paperclip"
-          action:@selector(file)];
-      [self add:menu
-           title:@"保存收到的附件…"
-          symbol:@"square.and.arrow.down"
-          action:@selector(receive)];
-      [self add:menu
-           title:@"补发本机队列"
-          symbol:@"arrow.triangle.2.circlepath"
-          action:@selector(sync)];
-    }
+  [self add:menu
+       title:@"打开 Pajama Bridge"
+      symbol:@"tray"
+      action:@selector(show)];
+  if (self.identity) {
     [self add:menu
          title:@"打开收件文件夹"
         symbol:@"folder"
         action:@selector(folder)];
-    [menu addItem:NSMenuItem.separatorItem];
-    if (!self.paused) {
-      if ([self.identity[@"host"] boolValue])
-        [self add:menu
-             title:@"生成一次性邀请…"
-            symbol:@"person.badge.plus"
-            action:@selector(invite)];
-      [self add:menu
-           title:@"可信设备…"
-          symbol:@"laptopcomputer.and.iphone"
-          action:@selector(devices)];
-    }
     [self add:menu
          title:self.paused ? @"重新连接" : @"断开连接"
         symbol:@"power"
@@ -280,7 +233,7 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
   [menu addItem:NSMenuItem.separatorItem];
   [self add:menu title:@"退出 Pajama Bridge" symbol:nil action:@selector(quit)];
   menu.itemArray.lastObject.keyEquivalent = @"q";
-  self.bar.menu = menu;
+  self.quick = menu;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
   self.queue = dispatch_queue_create("studio.pajama.bridge.requests",
@@ -289,6 +242,22 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
       statusItemWithLength:NSVariableStatusItemLength];
   NSImage *icon = mark(NO);
   icon.size = NSMakeSize(22, 22);
+  self.panel = [Panel new];
+  __weak BridgeApp *weak = self;
+  self.panel.action = ^(int action) {
+    [weak event:action];
+  };
+  [NSNotificationCenter.defaultCenter
+      addObserverForName:@"BridgeAppearance"
+                  object:nil
+                   queue:NSOperationQueue.mainQueue
+              usingBlock:^(NSNotification *note) {
+                [weak paint];
+              }];
+  self.bar.button.target = self;
+  self.bar.button.action = @selector(barClick);
+  [self.bar.button
+      sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
   self.bar.button.image = icon;
   self.bar.button.accessibilityLabel = @"Pajama Bridge";
   self.bar.button.imagePosition = NSImageLeft;
@@ -298,10 +267,11 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
       [NSProcessInfo.processInfo.arguments containsObject:@"--ui-check"];
   if (self.check) {
     NSDictionary *r = invoke(@[ @"self-test" ], nil);
-    BOOL ok = self.bar.button.image && self.bar.menu.numberOfItems >= 5 &&
-              [r[@"ok"] boolValue];
+    [self paint];
+    BOOL ok = self.panel.fields[@102] && self.bar.button.image &&
+              self.quick.numberOfItems >= 5 && [r[@"ok"] boolValue];
     printf("{\"menu\":%ld,\"icon\":true,\"loopback\":%s}\n",
-           (long)self.bar.menu.numberOfItems, ok ? "true" : "false");
+           (long)self.quick.numberOfItems, ok ? "true" : "false");
     fflush(stdout);
     exit(ok ? 0 : 1);
   }
@@ -315,7 +285,9 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
                              ? @"尚未配置"
                              : describe(r[@"error"]);
            [self render];
-
+           if (![NSProcessInfo.processInfo.arguments
+                   containsObject:@"--background"])
+             [self show];
          } else
            [self connect:r fresh:NO];
        }];
@@ -324,31 +296,6 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
                                     block:^(NSTimer *t) {
                                       [self poll];
                                     }];
-}
-- (void)setup {
-  NSString *ip = choose(@"选择 Mac 的可信局域网地址",
-                        @"仅在选择的地址监听 TCP 47821。建议在路由器为这台 Mac "
-                        @"保留地址。没有可选项时请检查 Wi-Fi 或网线。",
-                        addresses(), @"启动信箱");
-  if (ip)
-    [self request:@[
-      @"init", @"--listen", [ip stringByAppendingString:@":47821"]
-    ]
-            input:nil
-             then:^(NSDictionary *v) {
-               [self connect:v fresh:YES];
-             }];
-}
-- (void)join {
-  NSString *code =
-      ask(@"加入已有信箱",
-          @"请通过可信渠道取得完整的 pb1/… 邀请。仅粘贴邀请内容。", @"", YES);
-  if (code)
-    [self request:@[ @"pair" ]
-            input:code
-             then:^(NSDictionary *v) {
-               [self connect:v fresh:YES];
-             }];
 }
 - (void)connect:(NSDictionary *)v fresh:(BOOL)fresh {
   self.epoch++;
@@ -377,9 +324,11 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
                  dispatch_get_main_queue(), ^{
                    [self poll];
                  });
-  if (fresh)
-    explain(@"设备已配置", @"可通过菜单栏桥形图标发送消息、管理邀请。选择「启用"
-                           @"系统通知」可接收新消息提示。");
+  if (fresh) {
+    [self feedback:@"设备已配置。可在「设备」管理邀请和通知。"];
+    [self display:4];
+  } else if (self.panel.window.visible)
+    [self display:1];
 }
 - (void)stopOwned {
   if (self.server.running) {
@@ -405,6 +354,8 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
   self.epoch++;
   [self stopOwned];
   self.status = @"已断开 · 保留设备身份";
+  if (self.panel.window.visible)
+    [self paint];
   [self render];
 }
 - (void)quit {
@@ -470,6 +421,7 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
            [self render];
            return;
          }
+         BOOL newlyConnected = ![self.status isEqual:@"已连接"];
          self.status = @"已连接";
          NSArray *rows = r[@"messages"];
          if (initial || rows.count) {
@@ -478,9 +430,16 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
              self.prefs[@"unread"] =
                  @([self.prefs[@"unread"] integerValue] + rows.count);
            [self save];
+           if (!initial)
+             [self feedback:@""];
            if (!initial && ![self.prefs[@"muted"] boolValue])
              [self notify:rows];
          }
+         if (self.panel.window.visible &&
+             (rows.count || newlyConnected || self.panel.page == 1))
+           [self reloadPanel];
+         if (newlyConnected && self.panel.window.visible)
+           [self paint];
          [self render];
        }];
 }
@@ -524,265 +483,9 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
     didReceiveNotificationResponse:(UNNotificationResponse *)r
              withCompletionHandler:(void (^)(void))done {
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (!self.paused)
-      [self history];
-    else
-      explain(@"已断开", @"重新连接后查看收件箱。");
+    [self openMessage:r.notification.request.content.userInfo[@"seq"]];
   });
   done();
-}
-- (void)invite {
-  NSString *name =
-      ask(@"生成一次性邀请",
-          @"为新设备选择唯一名称。邀请 10 分钟内有效，重复生成会使上一份失效。",
-          @"win", NO);
-  if (!name)
-    return;
-  [self
-      request:@[ @"invite", @"--name", name ]
-        input:nil
-         then:^(NSDictionary *r) {
-           NSAlert *a = panel(
-               @"仅交给可信设备",
-               @"在另一端粘贴下方整段邀请。请勿放入聊天、日志或公开链接。");
-           NSTextField *v = [NSTextField wrappingLabelWithString:r[@"invite"]];
-           v.selectable = YES;
-           v.frame = NSMakeRect(0, 0, 390, 108);
-           v.font = [NSFont monospacedSystemFontOfSize:12
-                                                weight:NSFontWeightRegular];
-           a.accessoryView = v;
-           [a addButtonWithTitle:@"复制邀请"];
-           [a addButtonWithTitle:@"关闭"];
-           if ([a runModal] == NSAlertFirstButtonReturn) {
-             [NSPasteboard.generalPasteboard clearContents];
-             [NSPasteboard.generalPasteboard setString:r[@"invite"]
-                                               forType:NSPasteboardTypeString];
-           }
-         }];
-}
-- (void)members:(void (^)(NSArray *, NSString *))done {
-  [self
-      request:@[ @"devices" ]
-        input:nil
-         then:^(NSDictionary *r) {
-           NSMutableArray *names = [NSMutableArray array],
-                          *labels = [NSMutableArray array];
-           for (NSDictionary *d in r[@"devices"]) {
-             NSString *name = d[@"name"];
-             BOOL selfDevice = [name isEqual:self.identity[@"name"]],
-                  gone = [d[@"revoked"] boolValue];
-             if (!selfDevice && !gone)
-               [names addObject:name];
-             [labels
-                 addObject:[name
-                               stringByAppendingString:gone ? @"   已撤销"
-                                                       : selfDevice ? @"   本机"
-                                                       : [d[@"admin"] boolValue]
-                                                           ? @"   主机"
-                                                           : @"   已配对"]];
-           }
-           done(names, [labels componentsJoinedByString:@"\n"]);
-         }];
-}
-- (void)devices {
-  [self members:^(NSArray *names, NSString *labels) {
-    if (![self.identity[@"host"] boolValue] || !names.count) {
-      explain(@"可信设备", labels);
-      return;
-    }
-    NSString *target = choose(@"可信设备", labels, names, @"撤销所选设备…");
-    if (!target)
-      return;
-    NSAlert *a =
-        panel([@"确认撤销 " stringByAppendingString:target],
-              @"撤销后该身份和名称不可恢复。已下载的内容仍保留在对方设备上。");
-    [a addButtonWithTitle:@"取消"];
-    [a addButtonWithTitle:@"确认撤销"];
-    if ([a runModal] == NSAlertSecondButtonReturn)
-      [self request:@[ @"revoke", @"--name", target ]
-              input:nil
-               then:^(NSDictionary *r) {
-                 explain(@"已撤销", target);
-               }];
-  }];
-}
-- (void)send:(BOOL)file {
-  [self members:^(NSArray *names, NSString *labels) {
-    NSString *to = choose(@"选择接收者",
-                          names.count ? @"选择已配对的设备或 Agent。"
-                                      : @"尚无接收者，请先配对。",
-                          names, @"继续");
-    if (!to)
-      return;
-    NSString *body = nil, *path = nil;
-    if (file) {
-      NSOpenPanel *picker = NSOpenPanel.openPanel;
-      picker.canChooseDirectories = NO;
-      picker.prompt = @"发送文件";
-      if ([picker runModal] != NSModalResponseOK)
-        return;
-      path = picker.URL.path;
-    } else {
-      body = ask([@"发送给 " stringByAppendingString:to],
-                 @"输入消息后按继续发送。", @"", NO);
-      if (!body)
-        return;
-    }
-    NSArray *args = @[
-      file ? @"send-file" : @"send", @"--to", to, file ? @"--path" : @"--text",
-      file ? path : @"-", @"--id", NSUUID.UUID.UUIDString
-    ];
-    self.status = @"正在投递…";
-    [self render];
-    [self run:args
-        input:body
-         then:^(NSDictionary *r) {
-           if ([@[ @"network_error", @"bad_response", @"busy" ]
-                   containsObject:r[@"error"] ?: @""]) {
-             NSAlert *a = panel(@"尚未确认投递",
-                                @"可以把本次内容暂存在本机。恢复连接后选择「补"
-                                @"发本机队列」使用相同 ID 重试。");
-             [a addButtonWithTitle:@"本机排队"];
-             [a addButtonWithTitle:@"取消"];
-             if ([a runModal] == NSAlertFirstButtonReturn)
-               [self request:[args arrayByAddingObject:@"--queue"]
-                       input:body
-                        then:^(NSDictionary *x) {
-                          explain(@"已在本机排队", @"恢复后请补发。");
-                        }];
-           } else if (r[@"error"])
-             explain(@"投递失败", describe(r[@"error"]));
-           else
-             explain(@"已投递至信箱",
-                     [NSString
-                         stringWithFormat:@"%@  ·  #%@\n接收方上线后可以查看。",
-                                          to, r[@"seq"]]);
-         }];
-  }];
-}
-- (void)message {
-  [self send:NO];
-}
-- (void)file {
-  [self send:YES];
-}
-- (void)sync {
-  [self request:@[ @"sync" ]
-          input:nil
-           then:^(NSDictionary *r) {
-             explain(
-                 @"补发完成",
-                 [NSString stringWithFormat:@"已确认 %lu 条。",
-                                            (unsigned long)[r[@"sent"] count]]);
-           }];
-}
-- (BOOL)prepareFolder {
-  if ([NSFileManager.defaultManager
-                createDirectoryAtPath:download()
-          withIntermediateDirectories:YES
-                           attributes:@{NSFilePosixPermissions : @0700}
-                                error:NULL])
-    return YES;
-  explain(@"无法创建收件文件夹", download());
-  return NO;
-}
-- (void)folder {
-  if ([self prepareFolder])
-    [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:download()
-                                                    isDirectory:YES]];
-}
-- (void)receive {
-  [self request:@[ @"inbox", @"--latest", @"--limit", @"100" ]
-          input:nil
-           then:^(NSDictionary *r) {
-             NSMutableDictionary *files = [NSMutableDictionary dictionary];
-             NSMutableArray *items = [NSMutableArray array];
-             for (NSDictionary *m in [r[@"messages"] reverseObjectEnumerator])
-               if (m[@"file"]) {
-                 NSString *title = [NSString
-                     stringWithFormat:@"#%@   %@   ·   %@   (%@ B)", m[@"seq"],
-                                      m[@"from"], m[@"file"], m[@"size"]];
-                 files[title] = [m[@"seq"] stringValue];
-                 [items addObject:title];
-               }
-             NSString *s =
-                 choose(@"保存附件",
-                        items.count ? @"从最近 100 条收件中选择。保存时核对 "
-                                      @"SHA-256，不覆盖同名文件。"
-                                    : @"最近 100 条收件中尚无附件。",
-                        items, @"保存");
-             if (!s || ![self prepareFolder])
-               return;
-             [self request:@[ @"get", @"--seq", files[s], @"--dir", download() ]
-                     input:nil
-                      then:^(NSDictionary *m) {
-                        explain(@"已校验并保存",
-                                [download()
-                                    stringByAppendingPathComponent:m[@"file"]]);
-                      }];
-           }];
-}
-- (void)history {
-  [self
-      request:@[ @"history", @"--latest", @"--limit", @"50" ]
-        input:nil
-         then:^(NSDictionary *r) {
-           NSMutableAttributedString *body = [NSMutableAttributedString new];
-           for (NSDictionary *m in [r[@"messages"] reverseObjectEnumerator]) {
-             NSString *heading =
-                 [NSString stringWithFormat:@"#%@   %@ → %@      %@ UTC\n",
-                                            m[@"seq"], m[@"from"], m[@"to"],
-                                            [m[@"at"] substringToIndex:16]];
-             NSString *line =
-                 m[@"file"]
-                     ? [NSString stringWithFormat:@"附件    %@   ·   %@ B",
-                                                  m[@"file"], m[@"size"]]
-                     : m[@"text"];
-             [body
-                 appendAttributedString:
-                     [[NSAttributedString alloc]
-                         initWithString:heading
-                             attributes:@{
-                               NSFontAttributeName : [NSFont
-                                   monospacedSystemFontOfSize:11
-                                                       weight:
-                                                           NSFontWeightMedium],
-                               NSForegroundColorAttributeName :
-                                   NSColor.secondaryLabelColor
-                             }]];
-             [body appendAttributedString:
-                       [[NSAttributedString alloc]
-                           initWithString:[line stringByAppendingString:@"\n\n"]
-                               attributes:@{
-                                 NSFontAttributeName :
-                                     [NSFont systemFontOfSize:14],
-                                 NSForegroundColorAttributeName :
-                                     NSColor.labelColor
-                               }]];
-           }
-           self.prefs[@"unread"] = @0;
-           [self save];
-           [self render];
-           NSAlert *a =
-               panel(@"收件箱与历史",
-                     body.length ? @"最近 50 条，最新在上。附件需单独保存。"
-                                 : @"还没有消息。");
-           NSScrollView *view = [NSTextView scrollableTextView];
-           view.frame = NSMakeRect(0, 0, 510, 350);
-           NSTextView *tv = view.documentView;
-           tv.editable = NO;
-           tv.textContainerInset = NSMakeSize(12, 12);
-           [tv.textStorage setAttributedString:body];
-           a.accessoryView = view;
-           [a addButtonWithTitle:@"完成"];
-           [a addButtonWithTitle:@"保存附件…"];
-           [a addButtonWithTitle:@"发消息…"];
-           NSInteger choice = [a runModal];
-           if (choice == NSAlertSecondButtonReturn)
-             [self receive];
-           if (choice == NSAlertThirdButtonReturn)
-             [self message];
-         }];
 }
 @end
 

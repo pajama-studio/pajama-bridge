@@ -15,7 +15,11 @@ class Lab:
     def __init__(self, root, binary):
         self.root = root
         self.binary = binary
-        self.lite = os.getenv("BRIDGE_LITE")
+        self.lite = (
+            Path(os.environ["BRIDGE_LITE"]).resolve()
+            if os.getenv("BRIDGE_LITE")
+            else None
+        )
         self.server = None
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -24,9 +28,13 @@ class Lab:
     def process(self, actor, *args):
         env = {**os.environ, "PAJAMA_BRIDGE_HOME": str(self.root / actor)}
         cmd = self.lite if self.lite and actor != "mac" else self.binary
-        return subprocess.Popen([cmd, *map(str, args)], env=env,
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE)
+        return subprocess.Popen(
+            [cmd, *map(str, args)],
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
 
     def run(self, actor, *args, data=None, error=None):
         p = self.process(actor, *args)
@@ -39,7 +47,12 @@ class Lab:
         assert not stderr, f"unexpected stderr on {args[0]}"
         obj = json.loads(stdout)
         assert (p.returncode != 0) == bool(error) and obj.get("error") == error, (
-            actor, args[0], error, obj.get("error"), p.returncode)
+            actor,
+            args[0],
+            error,
+            obj.get("error"),
+            p.returncode,
+        )
         assert b'"Token"' not in stdout and b'"digest"' not in stdout
         if args[0] != "invite":
             assert b"pb1/" not in stdout
@@ -95,12 +108,24 @@ def exercise(lab, count):
     run("win", "revoke", "--name", "mac", error="forbidden")
     run("mac", "revoke", "--name", "mac", error="cannot_revoke_host")
     run("win", "send", "--to", "nobody", "--text", "x", error="unknown_device")
-    run("win", "send", "--to", "mac", "--text", "-", data=b"x"*65537, error="too_large")
+    run(
+        "win",
+        "send",
+        "--to",
+        "mac",
+        "--text",
+        "-",
+        data=b"x" * 65537,
+        error="too_large",
+    )
     run("win", "send", "--to", "mac", "--text", "-", data=b"\xff", error="invalid_text")
     run("win", "send", "--to", "mac", "--text", "  ", error="invalid_text")
     run("mac", "inbox", "--limit", 101, error="invalid_query")
     run("mac", "wait", "--timeout", 121, error="invalid_query")
-    print("PASS isolated identities / TLS pin / replay / permissions / input checks", flush=True)
+    print(
+        "PASS isolated identities / TLS pin / replay / permissions / input checks",
+        flush=True,
+    )
 
     hello = "你好，Windows 👋\nsecond line"
     original = ("send", "--to", "win", "--id", "request1", "--text", hello)
@@ -110,17 +135,20 @@ def exercise(lab, count):
     run("mac", *original[:-1], "edited", error="id_conflict")
     assert run("win", "inbox")["messages"] == [row]
     assert run("mac", "inbox")["messages"] == []
-    assert run("win", "wait", "--after", 1, "--timeout", 1) == {"next": 1, "messages": []}
+    assert run("win", "wait", "--after", 1, "--timeout", 1) == {
+        "next": 1,
+        "messages": [],
+    }
     with futures.ThreadPoolExecutor(1) as pool:
         wait = pool.submit(run, "mac", "wait", "--timeout", 10, "--peer", "win")
-        time.sleep(.3)
+        time.sleep(0.3)
         assert not wait.done()
         reply = run("win", "send", "--to", "mac", "--text", "-", data="收到".encode())
         assert wait.result(6)["messages"] == [reply]
     assert run("win", "history", "--peer", "mac")["messages"] == [row, reply]
     print("PASS bidirectional messages / long poll / timeout / idempotency", flush=True)
 
-    data = os.urandom(1024*1024+17)
+    data = os.urandom(1024 * 1024 + 17)
     src = root / "中文 文件.bin"
     src.write_bytes(data)
     upload = ("send-file", "--path", src, "--to", "win", "--id", "file1")
@@ -135,7 +163,15 @@ def exercise(lab, count):
     with too_big.open("wb") as f:
         f.truncate((64 << 20) + 1)
     run("mac", "send-file", "--path", too_big, "--to", "win", error="too_large")
-    run("mac", "send-file", "--path", root / ".hidden", "--to", "win", error="unsafe_filename")
+    run(
+        "mac",
+        "send-file",
+        "--path",
+        root / ".hidden",
+        "--to",
+        "win",
+        error="unsafe_filename",
+    )
 
     lab.stop()
     assert run("win", "whoami")["name"] == "win"
@@ -156,7 +192,10 @@ def exercise(lab, count):
     assert len(after) == 2
     assert run("win", *queued) in after
     lab.verify_file("mac", next(x for x in after if "file" in x), data)
-    print("PASS binary / UTF-8 names / empty / collision / hard restart / offline snapshots", flush=True)
+    print(
+        "PASS binary / UTF-8 names / empty / collision / hard restart / offline snapshots",
+        flush=True,
+    )
 
     def transfer(i):
         sender, target = ("mac", "win") if i % 2 == 0 else ("win", "mac")
@@ -171,12 +210,18 @@ def exercise(lab, count):
 
     with futures.ThreadPoolExecutor(8) as pool:
         rows = list(pool.map(transfer, range(count)))
-        duplicates = list(pool.map(lambda _: run("mac", "send", "--to", "win",
-                         "--id", "concurrent", "--text", "once"), range(12)))
+        duplicates = list(
+            pool.map(
+                lambda _: run(
+                    "mac", "send", "--to", "win", "--id", "concurrent", "--text", "once"
+                ),
+                range(12),
+            )
+        )
     assert all(item == duplicates[0] for item in duplicates)
     rows.append(duplicates[0])
     rows.sort(key=lambda item: item["seq"])
-    assert [m["seq"] for m in rows] == list(range(7, count+8))
+    assert [m["seq"] for m in rows] == list(range(7, count + 8))
     for actor in ("win", "mac"):
         cursor, seen = 6, []
         while True:
@@ -187,22 +232,31 @@ def exercise(lab, count):
             cursor = page["next"]
             seen.extend(page["messages"])
         assert rows == seen
-    print(f"PASS {count} concurrent sends, {sum('file' in r for r in rows)} files, "
-          "8 workers, 12 same-ID races, pagination", flush=True)
+    print(
+        f"PASS {count} concurrent sends, {sum('file' in r for r in rows)} files, "
+        "8 workers, 12 same-ID races, pagination",
+        flush=True,
+    )
 
     with futures.ThreadPoolExecutor(1) as pool:
-        waiting = pool.submit(run, "win", "wait", "--after", cursor, "--timeout", 10, error="unauthorized")
-        time.sleep(.35)
+        waiting = pool.submit(
+            run, "win", "wait", "--after", cursor, "--timeout", 10, error="unauthorized"
+        )
+        time.sleep(0.35)
         assert not waiting.done()
         run("mac", "revoke", "--name", "win")
         waiting.result(6)
     lab.stop()
     lab.start()
-    run("win", "inbox", error="unauthorized")
+    for _ in range(16 if lab.lite else 1):
+        run("win", "inbox", error="unauthorized")
     run("win", "send", "--to", "mac", "--text", "x", error="unauthorized")
     run("mac", "invite", "--name", "win", error="name_taken")
     run("mac", "send", "--to", "win", "--text", "x", error="unknown_device")
-    print("PASS active wait revoked / durable revocation / device-name tombstone", flush=True)
+    print(
+        "PASS active wait revoked / durable revocation / device-name tombstone",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
@@ -218,4 +272,3 @@ if __name__ == "__main__":
         finally:
             lab.stop()
     print(f"PASS real processes in {time.monotonic()-start:.2f}s")
-

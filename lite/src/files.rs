@@ -29,10 +29,10 @@ fn filename(s: &str) -> bool {
     if let Some(n) = upper
         .strip_prefix("COM")
         .or_else(|| upper.strip_prefix("LPT"))
+        && n.chars().count() == 1
+        && "0123456789¹²³".contains(n)
     {
-        if n.chars().count() == 1 && "0123456789¹²³".contains(n) {
-            return false;
-        }
+        return false;
     }
     true
 }
@@ -223,10 +223,10 @@ pub fn sync(v: &Value, dir: &Path) -> R<Value> {
         match sync_one(v, &path, name) {
             Ok(item) => {
                 sent.push(item["seq"].clone());
-                if let Err(e) = fs::remove_file(&path) {
-                    if e.kind() != io::ErrorKind::NotFound {
-                        failed[name] = json!(IO)
-                    }
+                if let Err(e) = fs::remove_file(&path)
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    failed[name] = json!(IO)
                 }
             }
             Err(e) => failed[name] = json!(e),
