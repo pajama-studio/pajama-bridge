@@ -95,7 +95,7 @@ jobs:
       - name: Repeat desktop callback checks on Windows
         if: runner.os == 'Windows'
         run: |
-          for trial in 1 2 3; do
+          for trial in {1..8}; do
             echo "Isolated desktop receiver trial $trial"
             python tests/receiver.py dist/bridge.exe "$RUNNER_TEMP/receiver-fixture.exe" --desktop-only
           done

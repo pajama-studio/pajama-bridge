@@ -195,7 +195,7 @@ func (c *client) receive(once, sidecar bool) (any, error) {
 	// A killed Sidecar may leave a ticket on disk. Invalidate it before
 	// replaying an uncertain receipt or accepting any further deliveries.
 	if _, e := os.Stat(filepath.Join(c.dir, "pickup.db")); e == nil {
-		if e = c.pickup(func(p *pickup) error { *p = pickup{}; return nil }); e != nil {
+		if e = c.updatePickup(func(p *pickup) error { *p = pickup{}; return nil }); e != nil {
 			return nil, e
 		}
 	}

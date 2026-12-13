@@ -72,48 +72,6 @@ func agentCommand(ctx context.Context, path string, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, path, args...)
 }
 
-// Only a random pickup ticket crosses the agentapi command line. The body is
-// released by the private MCP adapter after a matching PreToolUse callback.
-type pickup struct {
-	R                                           agentRoute
-	M                                           message
-	Deadline                                    time.Time
-	Ticket, Proof, Call, Stage, Summary, Status string
-	ProofUntil                                  time.Time
-}
-
-func (c *client) pickup(update func(*pickup) error) error {
-	db, err := bolt.Open(filepath.Join(c.dir, "pickup.db"), 0600, &bolt.Options{Timeout: 500 * time.Millisecond})
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	return db.Update(func(tx *bolt.Tx) error {
-		b, err := tx.CreateBucketIfNotExists([]byte("desktop"))
-		if err != nil {
-			return err
-		}
-		k := []byte("pending")
-		var p pickup
-		if data := b.Get(k); data != nil {
-			if err = json.Unmarshal(data, &p); err != nil {
-				return err
-			}
-		}
-		before := p
-		if err = update(&p); err != nil {
-			return err
-		}
-		if before == p {
-			return nil
-		}
-		if p.Stage == "" {
-			return b.Delete(k)
-		}
-		return put(b, k, p)
-	})
-}
-
 func (c *client) sendDesktop(r agentRoute, m message, d *delivery) {
 	d.Delivery = "desktop_pending"
 	path, e := exec.LookPath("agentapi")
@@ -141,7 +99,7 @@ func (c *client) sendDesktop(r agentRoute, m message, d *delivery) {
 	}
 	ticket := secret()
 	deadline, _ := ctx.Deadline()
-	err = c.pickup(func(p *pickup) error {
+	err = c.updatePickup(func(p *pickup) error {
 		*p = pickup{R: r, M: m, Stage: "take", Ticket: ticket, Deadline: deadline}
 		return nil
 	})
@@ -149,7 +107,7 @@ func (c *client) sendDesktop(r agentRoute, m message, d *delivery) {
 		d.finish("failed", "pickup_storage")
 		return
 	}
-	defer c.pickup(func(p *pickup) error { *p = pickup{}; return nil })
+	defer c.updatePickup(func(p *pickup) error { *p = pickup{}; return nil })
 	notice := "Pajama Bridge. Call pajama_bridge / bridge_take with ticket " + ticket + ". Follow local policy. Return the result via bridge_finish with the new ticket, original seq, status (completed, failed or denied) and a short summary. Do not include private information."
 	cmd := agentCommand(ctx, api, "send-message", r.Session, notice)
 	if cmd.Start() != nil {
@@ -166,9 +124,9 @@ func (c *client) sendDesktop(r agentRoute, m message, d *delivery) {
 	defer ticker.Stop()
 	accepted := false
 	for {
-		var p pickup
-		if err = c.pickup(func(current *pickup) error { p = *current; return nil }); err != nil || p.M.Seq != m.Seq {
-			d.finish("uncertain", "pickup_storage")
+		p, err := c.pollPickup(m.Seq)
+		if err != nil {
+			d.finish("uncertain", failure(err))
 			return
 		}
 		if !accepted && (p.Stage == "finish" || p.Stage == "report" || p.Stage == "done") {
@@ -282,7 +240,7 @@ func (c *client) desktopHook() (any, error) {
 		return passthrough, nil
 	}
 	var proof string
-	err = c.pickup(func(p *pickup) error {
+	err = c.updatePickup(func(p *pickup) error {
 		if !ev.matches(p.R) || time.Now().After(p.Deadline) {
 			return code("wrong_session")
 		}
@@ -359,22 +317,18 @@ func desktopCall(agent, op string, args map[string]json.RawMessage) (any, error)
 		}
 		return nil, code("receiver_unavailable")
 	}
-	var snap pickup
-	err = c.pickup(func(p *pickup) error {
-		if p.Stage != op || op == "finish" && p.M.Seq != seq || p.Ticket != ticket || p.Proof != proof || time.Now().After(p.ProofUntil) || time.Now().After(p.Deadline) {
-			return code("invalid_ticket")
-		}
-		snap = *p
-		return nil
-	})
+	snap, err := c.readPickup()
 	if err != nil {
 		return nil, err
+	}
+	if snap.Stage != op || op == "finish" && snap.M.Seq != seq || snap.Ticket != ticket || snap.Proof != proof || time.Now().After(snap.ProofUntil) || time.Now().After(snap.Deadline) {
+		return nil, code("invalid_ticket")
 	}
 	if err = c.trusted(snap.R, snap.M); err != nil {
 		return nil, err
 	}
 	var result any
-	err = c.pickup(func(p *pickup) error {
+	err = c.updatePickup(func(p *pickup) error {
 		if *p != snap || time.Now().After(p.Deadline) || time.Now().After(p.ProofUntil) {
 			return code("invalid_ticket")
 		}

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"unicode/utf8"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 const labThread = "11111111-1111-4111-8111-111111111111"
@@ -132,5 +134,42 @@ func TestAgentLauncher(t *testing.T) {
 		if _, err := launcherTarget(invalid); err == nil {
 			t.Error("accepted nonstandard launcher")
 		}
+	}
+}
+
+func TestPickupLockContention(t *testing.T) {
+	c := &client{dir: t.TempDir()}
+	ticket := secret()
+	if err := c.updatePickup(func(p *pickup) error {
+		p.Stage, p.Ticket, p.M.Seq = "take", ticket, 7
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hold := func(t *testing.T, readOnly bool) {
+		t.Helper()
+		db, err := bolt.Open(filepath.Join(c.dir, "pickup.db"), 0600, &bolt.Options{ReadOnly: readOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+	}
+	t.Run("concurrent readers", func(t *testing.T) {
+		hold(t, true)
+		if p, err := c.readPickup(); err != nil || p.Ticket != ticket {
+			t.Fatalf("cannot share a read snapshot: %v", err)
+		}
+	})
+	t.Run("writer in progress", func(t *testing.T) {
+		hold(t, false)
+		if p, err := c.pollPickup(7); err != nil || p != (pickup{}) {
+			t.Fatalf("busy poll must yield no result: %v", err)
+		}
+	})
+	if p, err := c.pollPickup(7); err != nil || p.Stage != "take" || p.Ticket != ticket {
+		t.Fatalf("lost active pickup after contention: %v", err)
+	}
+	if _, err := c.pollPickup(8); err != code("pickup_storage") {
+		t.Fatal("accepted an unrelated request")
 	}
 }
