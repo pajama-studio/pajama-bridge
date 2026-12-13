@@ -1,0 +1,10 @@
+# Pajama Bridge 0.1.0-rc.1
+
+私有预发行候选版 · 2026-12-13
+
+- Mac 双击 Pajama Bridge.app，从顶栏选择私网地址创建信箱。Windows 双击 Pajama Bridge.exe，在托盘中粘贴一次性邀请。使用相同的 Rust 主面板，支持查看状态、收发消息、手动保存文件、离线补发、查看设备与退出。
+- 为桌面地址提供原生通知和未读提示。Windows 默认无声并保留点击入口。修正授权被撤销后可能误报响应异常的问题，配对页使用高分辨率图标。
+- 可选单文件 Rust 精简客户端，Apple Silicon 802,560 字节、Intel 931,152 字节、Windows x64 983,552 字节。Go 完整版提供主机、JSON CLI、独立 Agent 地址、stdio MCP 和默认关闭的本机授权任务。
+- 附件上限 64 MiB，流式校验与落盘，旧内联附件可读。升级前停止所有进程并离线备份整个数据目录。请保留完整的 Mac 应用，避免将程序放进收件目录。
+
+先核对 SHA256SUMS.txt，再阅读压缩包中的 docs/快速上手.md、docs/AGENTS.md 和 docs/TESTS.md。Windows 交叉构建，无发行商签名。Mac 为本地签名且未公证。Apple Silicon 原生验证，Intel 通过 Rosetta 抽测。GitHub 原生 CI 因账户计费限制未能启动。仍缺最终 Windows 和 Intel 硬件复测、系统横幅实际点击及长时运行验收。仅供私有测试。

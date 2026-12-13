@@ -1,5 +1,15 @@
-name: Native mailbox tests
-on: [push, pull_request, workflow_dispatch]
+name: Native checks and private candidates
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a private prerelease from the selected version tag'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -9,25 +19,111 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            exe: bridge
+            system: darwin
+            arch: arm64
+            name: Mac-Apple-Silicon
+            ext: ''
+          - os: macos-15-intel
+            system: darwin
+            arch: amd64
+            name: Mac-Intel
+            ext: ''
           - os: windows-latest
-            exe: bridge.exe
+            system: windows
+            arch: amd64
+            name: Windows-x64
+            ext: '.exe'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
-          go-version: '1.26.x'
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          go-version: '1.26.12'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.13'
-      - run: go version
-      - run: go mod verify
-      - run: go vet ./...
-      - run: go test -v ./...
-      - run: go build -trimpath -o ${{ matrix.exe }} .
-      - run: python tests/integration.py ${{ matrix.exe }} --count 48
-
+      - name: Select Rust toolchain on ephemeral runner
+        run: |
+          rustup toolchain install 1.94.1 --profile minimal --component rustfmt,clippy
+          echo RUSTUP_TOOLCHAIN=1.94.1 >> "$GITHUB_ENV"
+      - name: Static checks and unit tests
+        run: |
+          go mod verify
+          test -z "$(gofmt -l ./*.go)"
+          go vet ./...
+          go test -v ./...
+          cargo fmt --manifest-path lite/Cargo.toml --check
+          cargo clippy --locked --manifest-path lite/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path lite/Cargo.toml
+          rustc --edition 2024 --test desktop/panel.rs -o panel-test${{ matrix.ext }}
+          ./panel-test${{ matrix.ext }}
+      - if: runner.os == 'macOS'
+        run: go test -race ./...
+      - name: Verify silent Windows notification and callback flags
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\Common7\Tools\VsDevCmd.bat" -arch=x64
+          cl /utf-8 /std:c11 tests\tray_notice.c user32.lib shell32.lib gdi32.lib comdlg32.lib || exit /b 1
+          tray_notice.exe
+      - name: Build with byte limits and path checks
+        run: python scripts/build.py ${{ matrix.system }} ${{ matrix.arch }} dist
+      - name: Native executable and protocol tests
+        run: |
+          full=dist/bridge${{ matrix.ext }}
+          lite=dist/bridge-lite${{ matrix.ext }}
+          "$full" self-test
+          "$lite" self-test
+          python tests/integration.py "$full" --count 48
+          BRIDGE_LITE=$lite python tests/integration.py "$full" --count 48
+          python tests/recovery.py "$full" "$lite"
+          python tests/agents.py "$full"
+      - if: runner.os == 'macOS'
+        run: |
+          'dist/Pajama Bridge.app/Contents/MacOS/PajamaBridge' --ui-check
+          python tests/panel.py 'dist/Pajama Bridge.app'
+      - name: Archive verified files
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: python scripts/package.py ${{ matrix.name }} dist packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.name }}
+          path: packages/*.zip
+          if-no-files-found: error
+          retention-days: 7
+  candidate:
+    needs: native
+    if: github.event.repository.private && startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish a private candidate only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh repo view --json visibility --jq .visibility)" = PRIVATE
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
+          cd packages
+          test "$(find . -maxdepth 1 -name '*.zip' | wc -l)" = 3
+          for p in Mac-Apple-Silicon Mac-Intel Windows-x64; do
+            unzip -tq "Pajama-Bridge-$tag-$p.zip"
+          done
+          sha256sum -- *.zip > SHA256SUMS.txt
+          gh release create "$tag" --verify-tag --prerelease --title "Pajama Bridge $tag" --notes-file ../CHANGELOG.md ./*.zip SHA256SUMS.txt

@@ -13,3 +13,9 @@ __pycache__/
 *.zip
 *.blob
 lite/target/
+packages/
+verify/
+panel-test
+panel-test.exe
+tray_notice.exe
+tray_notice.obj
