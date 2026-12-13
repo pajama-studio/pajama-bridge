@@ -13,7 +13,7 @@ python3 scripts/build.py darwin amd64 dist-intel
 
 ```powershell
 python scripts/build.py windows amd64 dist
-cl /utf-8 /std:c11 tests\tray_notice.c user32.lib shell32.lib gdi32.lib comdlg32.lib
+cl /utf-8 /std:c11 tests\tray_notice.c user32.lib shell32.lib gdi32.lib comdlg32.lib advapi32.lib
 .\tray_notice.exe
 ```
 

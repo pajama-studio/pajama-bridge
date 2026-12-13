@@ -1,5 +1,5 @@
 // From a VS developer prompt, compile and run without displaying a notification.
-// cl /utf-8 /std:c11 tests\tray_notice.c user32.lib shell32.lib gdi32.lib comdlg32.lib
+// cl /utf-8 /std:c11 tests\tray_notice.c user32.lib shell32.lib gdi32.lib comdlg32.lib advapi32.lib
 #define UNICODE
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
