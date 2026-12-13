@@ -84,6 +84,8 @@ jobs:
           BRIDGE_LITE=$lite python tests/integration.py "$full" --count 48
           python tests/recovery.py "$full" "$lite"
           python tests/agents.py "$full"
+          go build -o "$RUNNER_TEMP/receiver-fixture${{ matrix.ext }}" ./tests/receiverfixture
+          python tests/receiver.py "$full" "$RUNNER_TEMP/receiver-fixture${{ matrix.ext }}"
       - if: runner.os == 'macOS'
         run: |
           'dist/Pajama Bridge.app/Contents/MacOS/PajamaBridge' --ui-check

@@ -1,0 +1,28 @@
+{
+  "pajama-bridge": {
+    "PreToolUse": [
+      {
+        "matcher": "^call_mcp_tool$|^mcp_pajama_bridge_bridge_(take|finish)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Tools\\PajamaBridge\\bridge.exe --agent win-anti antigravity-hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^call_mcp_tool$|^mcp_pajama_bridge_bridge_(take|finish)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Tools\\PajamaBridge\\bridge.exe --agent win-anti antigravity-hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

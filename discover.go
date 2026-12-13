@@ -10,6 +10,7 @@ import (
 )
 
 type installation struct {
+	Running  []string `json:"running_apps"`
 	Provider string   `json:"provider"`
 	CLIs     []string `json:"cli_paths"`
 	Sidecars []string `json:"sidecar_paths,omitempty"`
@@ -17,7 +18,7 @@ type installation struct {
 }
 
 func discover(provider, cli, app string) (installation, error) {
-	out := installation{Provider: provider, CLIs: []string{}, Apps: []string{}}
+	out := installation{Running: []string{}, Provider: provider, CLIs: []string{}, Apps: []string{}}
 	tool := "codex"
 	if provider == "antigravity" {
 		tool = "agy"
@@ -59,6 +60,11 @@ func discover(provider, cli, app string) (installation, error) {
 			continue
 		}
 		add(&out.Apps, p, runtime.GOOS == "darwin")
+	}
+	for _, path := range out.Apps {
+		if yes, _ := appRunning(path); yes {
+			out.Running = append(out.Running, path)
+		}
 	}
 	if app != "" && len(out.Apps) != 1 {
 		return out, code("invalid_app")

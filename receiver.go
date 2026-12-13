@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,7 +65,10 @@ func (c *client) trusted(r agentRoute, m message) error {
 		return code("workspace_mismatch")
 	}
 	var list struct{ Devices []device }
-	if err = c.call("devices", query{}, &list); err != nil {
+	// A stalled authorization check must not inherit a file-transfer timeout.
+	check := *c
+	check.http = &http.Client{Timeout: min(4*time.Second, c.http.Timeout), Transport: c.http.Transport, CheckRedirect: c.http.CheckRedirect}
+	if err = check.call("devices", query{}, &list); err != nil {
 		return err
 	}
 	for _, dev := range list.Devices {
@@ -188,6 +192,13 @@ func (c *client) receive(once, sidecar bool) (any, error) {
 		return nil, code("receiver_unavailable")
 	}
 	defer db.Close()
+	// A killed Sidecar may leave a ticket on disk. Invalidate it before
+	// replaying an uncertain receipt or accepting any further deliveries.
+	if _, e := os.Stat(filepath.Join(c.dir, "pickup.db")); e == nil {
+		if e = c.pickup(func(p *pickup) error { *p = pickup{}; return nil }); e != nil {
+			return nil, e
+		}
+	}
 	var s receiverState
 	if err = db.View(func(tx *bolt.Tx) error {
 		if b := tx.Bucket([]byte("receiver")); b != nil {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const routePrefix = "route-"
@@ -23,6 +24,7 @@ type agentRoute struct {
 	Workspace string `json:"workspace"`
 	Session   string `json:"session"`
 	CLI       string `json:"cli,omitempty"`
+	AppSHA    string `json:"app_sha256,omitempty"`
 	App       string `json:"app,omitempty"`
 	SHA       string `json:"sha256,omitempty"`
 	After     uint64 `json:"after"`
@@ -117,6 +119,17 @@ func (c *client) addRoute(r agentRoute) (any, error) {
 	}
 	if r.App != "" {
 		r.App = paths.Apps[0]
+		if !r.Desktop {
+			return nil, code("invalid_app")
+		}
+		program, e := desktopBinary(r.App)
+		if e != nil {
+			return nil, e
+		}
+		r.AppSHA, e = fingerprint(program)
+		if e != nil {
+			return nil, e
+		}
 	}
 	if !c.paired(r.From) {
 		return nil, code("unknown_device")
@@ -157,10 +170,13 @@ func routeCommand(agent string, args []string) (any, error) {
 	var confirm, once, sidecar bool
 	var id, source, to, body string
 	switch op {
-	case "route-add", "discover":
+	case "route-add", "discover", "probe":
 		f.StringVar(&r.Provider, "provider", "", "")
 		f.StringVar(&r.CLI, "cli", "", "")
 		f.StringVar(&r.App, "app", "", "")
+		if op == "probe" {
+			f.BoolVar(&r.Desktop, "desktop", false, "")
+		}
 		if op == "route-add" {
 			f.StringVar(&r.Name, "name", "", "")
 			f.StringVar(&r.From, "from", "", "")
@@ -174,6 +190,9 @@ func routeCommand(agent string, args []string) (any, error) {
 	case "route-remove", "route-show":
 		f.StringVar(&r.Name, "name", "", "")
 	case "antigravity-hook":
+	case "wake":
+		f.BoolVar(&confirm, "enable-app-launch", false, "")
+		f.BoolVar(&once, "once", false, "")
 	case "receiver":
 		f.BoolVar(&sidecar, "sidecar", false, "")
 		f.BoolVar(&confirm, "enable-routes", false, "")
@@ -192,6 +211,9 @@ func routeCommand(agent string, args []string) (any, error) {
 	}
 	if f.Parse(args[1:]) != nil || f.NArg() != 0 {
 		return nil, code("invalid_arguments")
+	}
+	if op == "probe" {
+		return probe(r.Provider, r.CLI, r.Desktop)
 	}
 	if op == "discover" {
 		if r.Provider != "" {
@@ -221,6 +243,10 @@ func routeCommand(agent string, args []string) (any, error) {
 	}
 	c := newClient(dir, v)
 	defer c.http.CloseIdleConnections()
+	c.http.Timeout = 23 * time.Second
+	if op == "dispatch" || op == "collect" {
+		c.http.Timeout = time.Duration(max(15, r.Timeout)+8) * time.Second
+	}
 	switch op {
 	case "antigravity-hook":
 		return c.desktopHook()
@@ -242,6 +268,9 @@ func routeCommand(agent string, args []string) (any, error) {
 	}
 	if op == "route-add" {
 		return c.addRoute(r)
+	}
+	if op == "wake" {
+		return c.wake(once)
 	}
 	return c.receive(once, sidecar)
 }

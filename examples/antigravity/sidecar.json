@@ -1,0 +1,12 @@
+{
+  "display_name": "Pajama Bridge",
+  "command": "C:\\Tools\\PajamaBridge\\bridge.exe",
+  "args": [
+    "--agent",
+    "win-anti",
+    "receiver",
+    "--enable-routes",
+    "--sidecar"
+  ],
+  "restart_policy": "on-failure"
+}

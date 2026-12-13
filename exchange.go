@@ -93,7 +93,7 @@ func (c *client) exchange(op, source, id, to, route, body string, timeout int) (
 	}
 	result := map[string]any{"id": id, "seq": record.Seq, "source": source, "to": record.To, "status": "pending"}
 	var response struct{ Messages []message }
-	q := query{Peer: record.To, ReplyTo: record.Seq, Limit: 1, Timeout: timeout}
+	q := query{Peer: record.To, After: record.Seq, ReplyTo: record.Seq, Limit: 1, Timeout: timeout}
 	if err = c.call("wait", q, &response); err != nil {
 		return result, err
 	}

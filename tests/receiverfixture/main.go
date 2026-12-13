@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,7 +124,8 @@ func main() {
 			text := args[kind].([]any)[0].(obj)["text"].(string)
 			logCall(root, "received", text)
 			if mode == "stall" {
-				time.Sleep(12 * time.Second)
+				io.Copy(io.Discard, os.Stdin)
+				return
 			}
 			if mode == "exit" {
 				return

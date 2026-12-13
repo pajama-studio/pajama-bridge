@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "pajama_bridge": {
+      "command": "C:\\Tools\\PajamaBridge\\bridge.exe",
+      "args": [
+        "--agent",
+        "win-anti",
+        "mcp",
+        "--desktop"
+      ],
+      "tools": {
+        "bridge_take": {
+          "eager": true
+        },
+        "bridge_finish": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

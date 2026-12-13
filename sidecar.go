@@ -33,11 +33,11 @@ func apiPath(path string) (string, error) {
 // Only a random pickup ticket crosses the agentapi command line. The body is
 // released by the private MCP adapter after a matching PreToolUse callback.
 type pickup struct {
-	R                                   agentRoute
-	M                                   message
-	Deadline                            time.Time
-	Ticket, Proof, Call, Stage, Summary string
-	ProofUntil                          time.Time
+	R                                           agentRoute
+	M                                           message
+	Deadline                                    time.Time
+	Ticket, Proof, Call, Stage, Summary, Status string
+	ProofUntil                                  time.Time
 }
 
 func (c *client) pickup(update func(*pickup) error) error {
@@ -108,7 +108,7 @@ func (c *client) sendDesktop(r agentRoute, m message, d *delivery) {
 		return
 	}
 	defer c.pickup(func(p *pickup) error { *p = pickup{}; return nil })
-	notice := "Pajama Bridge. Call pajama_bridge / bridge_take with ticket " + ticket + ". Follow local policy. Return the result via bridge_finish with the new ticket. Do not include private information."
+	notice := "Pajama Bridge. Call pajama_bridge / bridge_take with ticket " + ticket + ". Follow local policy. Return the result via bridge_finish with the new ticket, original seq, status (completed, failed or denied) and a short summary. Do not include private information."
 	cmd := exec.CommandContext(ctx, api, "send-message", r.Session, notice)
 	if cmd.Start() != nil {
 		d.finish("pending_manual", "sidecar_launch_failed")
@@ -138,7 +138,11 @@ func (c *client) sendDesktop(r agentRoute, m message, d *delivery) {
 			if r.Share {
 				d.output(p.Summary)
 			}
-			d.finish("completed", "")
+			var reason code
+			if p.Status != "completed" {
+				reason = "target_" + code(p.Status)
+			}
+			d.finish(p.Status, reason)
 			return
 		}
 		select {
@@ -155,9 +159,9 @@ func (c *client) sendDesktop(r agentRoute, m message, d *delivery) {
 }
 
 type toolEvent struct {
-	HookEventName, ConversationID, RootConversationID, Cwd, Error string
-	WorkspacePaths                                                []string
-	ToolCall                                                      struct {
+	ArtifactDirectoryPath, HookEventName, ConversationID, RootConversationID, Cwd, Error string
+	WorkspacePaths                                                                       []string
+	ToolCall                                                                             struct {
 		ID, Name string
 		Args     struct {
 			ServerName, ToolName, Ticket string
@@ -170,6 +174,20 @@ func (event toolEvent) matches(r agentRoute) bool {
 	if !r.Desktop || event.ConversationID != r.Session || event.RootConversationID != r.Session || event.ToolCall.ID == "" || len(event.WorkspacePaths) != 1 {
 		return false
 	}
+	// The documented App root differs from Antigravity CLI and IDE.
+	// Check the surface without opening a transcript or inspecting app data.
+	home, e := os.UserHomeDir()
+	if e != nil {
+		return false
+	}
+	path := filepath.FromSlash(event.ArtifactDirectoryPath)
+	if strings.HasPrefix(path, "~"+string(os.PathSeparator)) {
+		path = filepath.Join(home, path[2:])
+	}
+	expected := filepath.Join(home, ".gemini", "antigravity", "brain", r.Session)
+	if filepath.Clean(path) != expected {
+		return false
+	}
 	cwd, err := canonical(event.Cwd)
 	dir, e := canonical(event.WorkspacePaths[0])
 	return err == nil && e == nil && cwd == r.Workspace && dir == r.Workspace
@@ -180,7 +198,7 @@ func (c *client) desktopHook() (any, error) {
 	empty := map[string]any{}
 	deny := map[string]any{"decision": "deny", "reason": "Bridge route, ticket or session mismatch"}
 	raw, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
-	if err != nil || json.Unmarshal(raw, &ev) != nil {
+	if err != nil || len(raw) >= 1<<20 || json.Unmarshal(raw, &ev) != nil {
 		return empty, nil
 	}
 	pre := ev.HookEventName == "PreToolUse"
@@ -271,14 +289,26 @@ func desktopCall(agent, op string, args map[string]json.RawMessage) (any, error)
 	c := newClient(dir, v)
 	defer c.http.CloseIdleConnections()
 	c.http.Timeout = 4 * time.Second
-	var ticket, proof, summary string
+	var ticket, proof, summary, status string
+	var seq uint64
+	if op == "finish" && (json.Unmarshal(args["status"], &status) != nil || status != "completed" && status != "failed" && status != "denied") {
+		return nil, code("invalid_status")
+	}
 	if json.Unmarshal(args["ticket"], &ticket) != nil || json.Unmarshal(args["proof"], &proof) != nil || !shaPattern.MatchString(proof) ||
-		(op == "finish" && (json.Unmarshal(args["summary"], &summary) != nil || len(summary) > 4096 || strings.TrimSpace(summary) == "")) {
+		(op == "finish" && (json.Unmarshal(args["seq"], &seq) != nil || json.Unmarshal(args["summary"], &summary) != nil || len(summary) > 4096 || strings.TrimSpace(summary) == "")) {
 		return nil, code("hook_required")
+	}
+	// A killed receiver cannot accept a late pickup before its next restart.
+	journal, lockErr := bolt.Open(filepath.Join(c.dir, "receiver.db"), 0600, &bolt.Options{ReadOnly: true, Timeout: 60 * time.Millisecond})
+	if lockErr != bolt.ErrTimeout {
+		if journal != nil {
+			journal.Close()
+		}
+		return nil, code("receiver_unavailable")
 	}
 	var snap pickup
 	err = c.pickup(func(p *pickup) error {
-		if p.Stage != op || p.Ticket != ticket || p.Proof != proof || time.Now().After(p.ProofUntil) || time.Now().After(p.Deadline) {
+		if p.Stage != op || op == "finish" && p.M.Seq != seq || p.Ticket != ticket || p.Proof != proof || time.Now().After(p.ProofUntil) || time.Now().After(p.Deadline) {
 			return code("invalid_ticket")
 		}
 		snap = *p
@@ -292,7 +322,7 @@ func desktopCall(agent, op string, args map[string]json.RawMessage) (any, error)
 	}
 	var result any
 	err = c.pickup(func(p *pickup) error {
-		if *p != snap || time.Now().After(p.Deadline) {
+		if *p != snap || time.Now().After(p.Deadline) || time.Now().After(p.ProofUntil) {
 			return code("invalid_ticket")
 		}
 		p.Proof = ""
@@ -302,6 +332,7 @@ func desktopCall(agent, op string, args map[string]json.RawMessage) (any, error)
 			result = map[string]any{"from": p.M.From, "seq": p.M.Seq, "text": p.M.Text, "ticket": p.Ticket, "share_output": p.R.Share}
 		} else {
 			p.Stage = "report"
+			p.Status = status
 			p.Ticket = ""
 			if p.R.Share {
 				p.Summary = summary

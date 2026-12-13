@@ -1,5 +1,4 @@
 """Real Bridge, MCP and processes. Synthetic provider protocols; no credentials."""
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -38,7 +37,7 @@ class MCP:
         if "--desktop" in args:
             assert names == {"bridge_take", "bridge_finish"}
         else:
-            assert "bridge_dispatch" in names and "bridge_collect" in names
+            assert names == {"bridge_dispatch", "bridge_collect"}
 
     def rpc(self, method, params):
         self.serial += 1
@@ -116,7 +115,7 @@ def grant(
         timeout,
         "--confirm-local-route",
         *tools,
-        **kw
+        **kw,
     )
 
 
@@ -134,7 +133,7 @@ def send(a, b, ident, alias=None, source="alpha", text=None, **kw):
         alias or "from-" + a,
         "--text",
         text or ident,
-        **kw
+        **kw,
     )
 
 
@@ -161,20 +160,51 @@ def prepare():
         spaces[name].mkdir()
         (spaces[name] / ".test-provider").touch()
     run("a", "receiver", "--once", error="explicit_consent_required")
+    run("d", "wake", "--once", error="explicit_consent_required")
 
 
 def hook(name, call, event="PreToolUse", session=SESSION, root=SESSION, cwd=None, **kw):
     location = str(cwd or spaces[name])
     data = dict(
         hookEventName=event,
+        artifactDirectoryPath=kw.pop(
+            "surface", f"~/.gemini/antigravity/brain/{session}"
+        ),
         conversationId=session,
         rootConversationId=root,
         cwd=location,
         workspacePaths=[location],
         toolCall=call,
-        **kw
+        **kw,
     )
     return run(name, "antigravity-hook", data=json.dumps(data).encode())
+
+
+def check_examples():
+    def load(name):
+        path = (
+            Path(__file__).resolve().parents[1]
+            / "examples"
+            / "antigravity"
+            / (name + ".json")
+        )
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    side = load("sidecar")
+    svc = load("mcp-fragment")["mcpServers"]["pajama_bridge"]
+    assert load("config-fragment")["sidecars"]["pajama-bridge"]["enabled"]
+    assert side["command"] == svc["command"]
+    base = ["--agent", "win-anti"]
+    assert side["args"] == base + ["receiver", "--enable-routes", "--sidecar"]
+    assert svc["args"] == base + ["mcp", "--desktop"]
+    for event in ("PreToolUse", "PostToolUse"):
+        (matcher,) = load("hooks-fragment")["pajama-bridge"][event]
+        (command,) = matcher["hooks"]
+        assert command["command"].split() == [svc["command"], *base, "antigravity-hook"]
+        assert re.fullmatch(matcher["matcher"], "call_mcp_tool")
+        for key in ("bridge_take", "bridge_finish"):
+            assert svc["tools"][key]["eager"]
+            assert re.fullmatch(matcher["matcher"], "mcp_pajama_bridge_" + key)
 
 
 def desktop_case():
@@ -185,12 +215,13 @@ def desktop_case():
     peer = MCP("d", "--desktop")
     p = receiver("d", "--sidecar")
     notices = api / "notifications"
-    for i, ident in enumerate(["idle-7ee1", "busy-f47a"]):
+    for i, ident in enumerate(["idle-7ee1", "busy-f47a", "refused-b085"]):
+        index = len(rows(notices))
         req = send("a", "d", ident, "main")
-        until(lambda: len(rows(notices)) == i + 1)
-        cmd, target, prompt = rows(notices)[i]
+        until(lambda: len(rows(notices)) == index + 1)
+        cmd, target, prompt = rows(notices)[index]
         assert cmd == "send-message" and target == SESSION and ident not in prompt
-        if i:
+        if i == 1:
             send("a", "d", "waiting-for-previous", "short")
             time.sleep(0.25)
             assert len(rows(notices)) == 2
@@ -204,6 +235,8 @@ def desktop_case():
             dict(session=OTHER, root=OTHER),
             dict(session=OTHER),
             dict(cwd=spaces["c"]),
+            dict(surface=f"~/.gemini/antigravity-cli/brain/{SESSION}"),
+            dict(surface=f"~/.gemini/antigravity-ide/brain/{SESSION}"),
         ]:
             assert hook("d", call, **fields)["decision"] == "deny"
         assert (
@@ -216,7 +249,13 @@ def desktop_case():
         assert msg["seq"] == req["seq"] and msg["text"] == ident
         peer.call("take", ticket=ticket, **proof, error="invalid_ticket")
         hook("d", call, "PostToolUse")
-        args = dict(ticket=msg["ticket"], summary="ACK " + msg["text"])
+        status = "denied" if i == 2 else "completed"
+        args = dict(
+            ticket=msg["ticket"],
+            seq=msg["seq"],
+            status=status,
+            summary="ACK " + msg["text"],
+        )
         finish = dict(
             id="finish-" + ident,
             name="call_mcp_tool",
@@ -227,21 +266,37 @@ def desktop_case():
             ),
         )
         override = hook("d", finish)["overwrite"]
-        assert peer.call("finish", **json.loads(override["Arguments"]))["submitted"]
+        authorized = json.loads(override["Arguments"])
+        bad = dict(authorized, seq=msg["seq"] + 1)
+        peer.call("finish", **bad, error="invalid_ticket")
+        assert peer.call("finish", **authorized)["submitted"]
         hook("d", finish, "PostToolUse", session=OTHER, root=OTHER)
         assert (
             run("a", "collect", "--source", "alpha", "--id", ident)["status"]
             == "pending"
         )
         hook("d", finish, "PostToolUse")
-        result = collect("a", ident)
+        result = collect("a", ident, status=status)
         assert result["receipt"]["delivery"] == "desktop_hook"
         assert result["seq"] == req["seq"]
         assert send("a", "d", ident, "main")["seq"] == req["seq"]
-    collect("a", "waiting-for-previous", status="timeout")
-    assert len(rows(notices)) == 3
+        if i == 1:
+            collect("a", "waiting-for-previous", status="timeout")
+    assert len(rows(notices)) == 4
     stop(p)
+    send("a", "d", "crash-before-pickup", "main")
+    p = receiver("d", "--sidecar")
+    until(lambda: len(rows(notices)) == 5)
+    ticket = re.search("[0-9a-f]{64}", rows(notices)[4][2]).group()
+    call["args"] = {"ticket": ticket}
+    proof = hook("d", call)["overwrite"]
+    stop(p)
+    peer.call("take", ticket=ticket, **proof, error="receiver_unavailable")
+    once("d", "--sidecar")
+    peer.call("take", ticket=ticket, **proof, error="receiver_unavailable")
+    collect("a", "crash-before-pickup", status="uncertain")
     send("a", "d", "delayed", "main")
+    assert not run("d", "wake", "--enable-app-launch", "--once")["launch_requested"]
     assert (
         run("a", "collect", "--source", "alpha", "--id", "delayed")["status"]
         == "pending"
@@ -253,14 +308,15 @@ def desktop_case():
     send("a", "d", "removed", "main")
     once("d", "--sidecar")
     collect("a", "removed", status="denied")
-    assert len(rows(notices)) == 3
+    assert len(rows(notices)) == 5
     peer.close()
     print(
-        "PASS synthetic sidecar + real hooks/MCP: 2 correlated, 1 timeout, 1 unavailable, 1 removed; no cross-session release"
+        "PASS synthetic sidecar + real hooks/MCP: 2 completed, 1 refused by target, 1 timeout, 1 interrupted, 1 unavailable, 1 removed; no cross-session release"
     )
 
 
 def exercise():
+    check_examples()
     prepare()
     desktop_case()
     provider = {"a": "codex", "b": "codex", "c": "antigravity"}
@@ -339,6 +395,32 @@ def exercise():
         collect("a", mode, status=status)
         if mode not in ["approval", "exit"]:
             assert mode not in rows(calls)
+    bmode.write_text("active")
+    launches = spaces["b"] / "launch"
+    before = len(rows(launches))
+    send("a", "b", "busy")
+    p = receiver("b")
+    until(lambda: len(rows(launches)) > before)
+    time.sleep(0.55)
+    assert "busy" not in rows(calls)
+    bmode.write_text("")
+    collect("a", "busy")
+    stop(p)
+    assert rows(calls).count("busy") == 1
+    bmode.write_text("slow")
+    send("a", "b", "lost-reply")
+    p = receiver("b")
+    until(lambda: "lost-reply" in rows(calls))
+    lab.stop()
+    time.sleep(1.5)
+    stop(p)
+    lab.start()
+    once("b")
+    collect("a", "lost-reply")
+    assert rows(calls).count("lost-reply") == 1
+    print(
+        "PASS active thread deferred, mailbox interrupted during turn, durable reply without re-execution"
+    )
     bmode.write_text("stall")
     grant("b", "a", "short", "codex", timeout=1)
     send("a", "b", "timeout", "short")
@@ -367,6 +449,18 @@ def exercise():
     print(
         "PASS login, mismatched workspace/session, approval, EOF, timeout, crash no rerun, separate task, manual"
     )
+    send("a", "b", "before-grant", "future")
+    grant("b", "a", "future", "codex")
+    once("b")
+    collect("a", "before-grant", status="denied")
+    assert "before-grant" not in rows(calls)
+    send("a", "c", "modified-program")
+    with paths["antigravity"].open("ab") as f:
+        f.write(b"modified")
+    once("c")
+    changed = collect("a", "modified-program", status="denied")
+    assert changed["receipt"]["error_code"] == "cli_changed"
+    print("PASS pre-authorization history not executed, modified local binary denied")
     send("a", "b", "revoked")
     lab.run("mac", "revoke", "--name", "a")
     once("b")
@@ -380,6 +474,7 @@ if __name__ == "__main__":
         paths = {}
         spaces = {}
         root = Path(tmp).resolve()
+        os.environ.pop("BRIDGE_LITE", None)
         lab = Lab(root, Path(sys.argv[1]).resolve())
         api = root / "sidecar"
         api.mkdir()

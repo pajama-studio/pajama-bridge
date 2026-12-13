@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,4 +29,17 @@ func localApplications(provider string) []string {
 		}
 	}
 	return paths
+}
+
+func appRunning(path string) (bool, error) {
+	raw, e := exec.Command("/bin/ps", "-U", strconv.Itoa(os.Getuid()), "-o", "comm=").Output()
+	if e != nil {
+		return false, e
+	}
+	for _, s := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(s), filepath.Join(path, "Contents", "MacOS")+"/") {
+			return true, nil
+		}
+	}
+	return false, nil
 }
