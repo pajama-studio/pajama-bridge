@@ -1,6 +1,6 @@
 # 把 Pajama Bridge 交给 Agent
 
-本地开发预览，包含完整版命令行和 stdio MCP，适用于 Mac 和 Windows x64。下载后先核对 SHA-256，解压到固定目录。这份预览不含图形应用和精简版，也不替换现有安装。程序沿用仓库版本常量，已发布的 v0.1.0-rc.1 本身没有 `prompt` 和会话接收器。
+使用 0.1.0 安装包中的完整版 `bridge` 或 `bridge.exe`。下载后先核对 SHA-256，解压到固定目录。`bridge-lite` 适合普通收发。历史版 v0.1.0-rc.1 没有 `prompt` 和会话接收器。
 
 ## 我只想让 Agent 开始用
 

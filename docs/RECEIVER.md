@@ -1,10 +1,10 @@
 # 把请求送到指定的本机会话
 
-**默认关闭。普通 MCP 与 JSON CLI 双机收发见[四端实测](FOUR-AGENTS.md)。** 需要在两端从本分支构建完整版 `bridge`。先读[验证范围](RECEIVER-TESTS.md)和[验收矩阵](MULTI-AGENT-ACCEPTANCE.md)。已发布的候选包未包含这组命令。使用时保留原来的 Codex Connection 即可。Bridge 跨设备只走已经配对的 TLS 信箱。各产品沿用目标机器当前用户的登录、审批、模型和计费设置。
+**默认关闭。普通 MCP 与 JSON CLI 双机收发见[四端实测](FOUR-AGENTS.md)。** 两端都使用 0.1.0 完整版 `bridge`。先读[验证范围](RECEIVER-TESTS.md)和[验收矩阵](MULTI-AGENT-ACCEPTANCE.md)。历史候选版 v0.1.0-rc.1 未包含这组命令。使用时保留原来的 Codex Connection 即可。Bridge 跨设备只走已经配对的 TLS 信箱。各产品沿用目标机器当前用户的登录、审批、模型和计费设置。
 
 | 你需要的投递方式 | 本地授权 | 确认依据 |
 |---|---|---|
-| 给 Antigravity App 原主会话 | `--provider antigravity --desktop --session UUID` | Sidecar 定向发送取件通知，原主会话的工具调用和前后 Hook 都匹配。Mac 已实测空闲和忙碌两种状态，Windows 待验 |
+| 给 Antigravity App 原主会话 | `--provider antigravity --desktop --session UUID` | Sidecar 定向发送取件通知，原主会话的工具调用和前后 Hook 都匹配。[Mac](DESKTOP-CHECK.md) 与 [Windows](LAN.md) 均实测空闲和忙碌，测试版本不同。忙碌时可能延后处理 |
 | 继续 Codex 本地线程 | `--provider codex --session UUID` | 本机 app-server 返回匹配线程、工作区和新回合，收到同一回合的结束事件。桌面窗口是否刷新另验 |
 | 继续 Antigravity CLI | `--provider antigravity --session UUID` | 本地 `agy acp` 能力协商、CLI 列表与工作区、指定 ID 的 load 和 prompt 应答。未接真实 agy |
 | 独立本地任务 | CLI 模式 `--session new` | 明确新建，返回 `independent_task`，不会替代无法续接的目标 |

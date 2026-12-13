@@ -92,6 +92,13 @@ jobs:
           python tests/worker_recovery.py "$full"
           go build -o "$RUNNER_TEMP/receiver-fixture${{ matrix.ext }}" ./tests/receiverfixture
           python tests/receiver.py "$full" "$RUNNER_TEMP/receiver-fixture${{ matrix.ext }}" --slow-approval
+      - name: Repeat desktop callback checks on Windows
+        if: runner.os == 'Windows'
+        run: |
+          for trial in 1 2 3; do
+            echo "Isolated desktop receiver trial $trial"
+            python tests/receiver.py dist/bridge.exe "$RUNNER_TEMP/receiver-fixture.exe" --desktop-only
+          done
       - if: runner.os == 'macOS'
         run: |
           'dist/Pajama Bridge.app/Contents/MacOS/PajamaBridge' --ui-check

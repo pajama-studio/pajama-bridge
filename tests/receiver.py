@@ -278,7 +278,12 @@ def desktop_case():
                 Arguments=json.dumps(args),
             ),
         )
-        override = hook("d", finish)["overwrite"]
+        decision = hook("d", finish)
+        if "overwrite" not in decision:
+            # Capture the phase, never the hook payload or its one-use proof.
+            state = run("a", "collect", "--source", "alpha", "--id", ident)
+            raise AssertionError(("finish hook", i, decision.get("decision"), state["status"]))
+        override = decision["overwrite"]
         authorized = json.loads(override["Arguments"])
         bad = dict(authorized, seq=msg["seq"] + 1)
         peer.call("finish", **bad, error="invalid_ticket")
@@ -332,6 +337,8 @@ def exercise():
     check_examples()
     prepare()
     desktop_case()
+    if "--desktop-only" in sys.argv[3:]:
+        return
     # Two isolated profile roots; these are not operating-system or account claims.
     provider = {"a": "codex", "b": "codex", "c": "antigravity", "d": "antigravity"}
     for source, to in permutations(provider, 2):

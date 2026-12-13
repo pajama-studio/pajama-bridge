@@ -55,6 +55,7 @@ documents = [
     "docs/RECEIVER-TESTS.md",
     "docs/DESKTOP-CHECK.md",
     "docs/FOUR-AGENTS.md",
+    "docs/LAN.md",
     "docs/PERFORMANCE.md",
     "docs/performance.json",
     "docs/MULTI-AGENT-ACCEPTANCE.md",

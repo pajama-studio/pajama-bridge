@@ -1,5 +1,7 @@
 # 多 Agent 接收器复测
 
+[0.1.0 双机复测](LAN.md)覆盖四端 12 个方向、Windows 指定原会话、断线补发与局域网性能。下文保留此前测试和各自的版本范围。
+
 **2026-12-13 · 本地开发分支 `codex/local-agent-receiver`，可执行程序源码 `e39bf52`，文档和跨接口测试在后续提交补充。** 对照 [MULTI-AGENT-ACCEPTANCE](MULTI-AGENT-ACCEPTANCE.md)（`965f409`、`84e8bf4`）。配置见[接收器说明](RECEIVER.md)。
 
 ## 最重要的结论

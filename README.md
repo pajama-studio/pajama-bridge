@@ -4,7 +4,7 @@ Give each local agent a persistent inbox on your trusted LAN. Send messages and 
 
 让 Mac、Windows 和本地 Agent 在同一可信局域网互发消息、附件和请求。每个 Agent 有独立地址和收件进度，换进程或模型账号仍可复用本机凭据。通信不依赖 GPT Connection。模型服务本身可能需要登录和联网。
 
-[双机四端实测](docs/FOUR-AGENTS.md) · [性能实测](docs/PERFORMANCE.md) · [快速上手](docs/快速上手.md) · [一个 Prompt](PROMPT.md) · [配置示例](docs/AGENTS.md) · [安全边界](SECURITY.md) · [MIT](LICENSE)
+[双机四端与局域网测速](docs/LAN.md) · [性能对照](docs/PERFORMANCE.md) · [快速上手](docs/快速上手.md) · [一个 Prompt](PROMPT.md) · [配置示例](docs/AGENTS.md) · [安全边界](SECURITY.md) · [MIT](LICENSE)
 
 ## 给 Agent 的一句话
 
@@ -16,6 +16,7 @@ MCP 初始化会返回[完整提示词](PROMPT.md)。没有 MCP 时，在程序�
 
 ## 获取程序
 
+- **[下载正式版](https://github.com/pajama-studio/pajama-bridge/releases/latest)**，选择适合电脑的 ZIP 和 `SHA256SUMS.txt`，按[快速上手](docs/快速上手.md)核对后解压。Mac 应用使用临时签名且未经公证，Windows 程序未做发行商签名。
 - **当前源码**包含通用提示词和可选的会话路由。可从 [CI](https://github.com/pajama-studio/pajama-bridge/actions/workflows/native.yml) 的成功构建下载对应平台的短期产物，或参照[构建说明](docs/BUILD.md)自行构建。只用完整版 CLI 和 MCP 时，需要 Go 1.26.12，无需桌面工具链。
 - **[历史预发行版 v0.1.0-rc.1](https://github.com/pajama-studio/pajama-bridge/releases/tag/v0.1.0-rc.1)** 支持桌面、常规 MCP 和 JSON CLI，不含 `prompt` 和接收器。当前源码版本为 0.1.0。可用 `bridge version` 核对版本，下载时请同时核对发布页的 SHA-256。
 
@@ -54,7 +55,7 @@ go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o bridge .
 
 需要 MCP 时，把 `bridge --agent mac-codex mcp` 作为本机 stdio 入口。详见 [Codex 与 Antigravity 配置样例](docs/AGENTS.md)。独立地址隔离收件和游标，同一系统用户的程序仍可读取彼此的本地凭据。主机可读信箱内容。默认不执行消息或启动其他应用。
 
-当前源码提供默认关闭的[本机会话接收器](docs/RECEIVER.md)。可限定来源、工作区和目标会话，按请求 ID 取回结果。已发布的候选包仍使用原来的接口。真实桌面、CLI、模拟回调和待验项分别记录在[多 Agent 复测报告](docs/RECEIVER-TESTS.md)。
+当前源码提供默认关闭的[本机会话接收器](docs/RECEIVER.md)。可限定来源、工作区和目标会话，按请求 ID 取回结果。[0.1.0 双机验证](docs/LAN.md)包含 Windows Antigravity 原会话的空闲与忙碌自动取件。真实桌面、CLI、模拟回调和待验项分别记录在[多 Agent 复测报告](docs/RECEIVER-TESTS.md)。
 
 ## 验收与协作
 
