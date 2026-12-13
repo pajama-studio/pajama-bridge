@@ -68,6 +68,7 @@ documents = [
     "THIRD_PARTY_NOTICES.txt",
     "docs/快速上手.md",
     "docs/AGENTS.md",
+    "docs/SEGMENTS.md",
     "docs/BUILD.md",
 ]
 if options.agent_preview:

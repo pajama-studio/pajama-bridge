@@ -215,6 +215,7 @@ func (c *client) worker(once, consent bool) (any, error) {
 		return nil, err
 	}
 	handled := 0
+receive:
 	for {
 		var page struct{ Messages []message }
 		q := query{After: after, Timeout: 15, Limit: 50}
@@ -222,7 +223,7 @@ func (c *client) worker(once, consent bool) (any, error) {
 			q.Timeout = 0
 		}
 		if err := c.call("wait", q, &page); err != nil {
-			if !once && failure(err) == "network_error" {
+			if !once && retryable(err) {
 				time.Sleep(3 * time.Second)
 				continue
 			}
@@ -266,6 +267,12 @@ func (c *client) worker(once, consent bool) (any, error) {
 				_, err = c.send(p)
 				closeFile()
 				if err != nil && err != code("unknown_device") {
+					// Leave the cursor before this request. The next pass
+					// reuses its journaled outcome and stable reply ID.
+					if !once && retryable(err) {
+						time.Sleep(3 * time.Second)
+						continue receive
+					}
 					return nil, err
 				}
 				handled++

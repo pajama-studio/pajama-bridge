@@ -89,6 +89,7 @@ jobs:
           BRIDGE_LITE=$lite python tests/integration.py "$full" --count 48
           python tests/recovery.py "$full" "$lite"
           python tests/agents.py "$full"
+          python tests/worker_recovery.py "$full"
           go build -o "$RUNNER_TEMP/receiver-fixture${{ matrix.ext }}" ./tests/receiverfixture
           python tests/receiver.py "$full" "$RUNNER_TEMP/receiver-fixture${{ matrix.ext }}" --slow-approval
       - if: runner.os == 'macOS'
