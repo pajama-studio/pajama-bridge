@@ -8,7 +8,7 @@ with tempfile.TemporaryDirectory() as d:
     root = Path(d)
     source = root / "trim.png"
     subprocess.run(
-        ["sips", "-c", "1040", "1040", "assets/Pajama-Bridge-v2.png", "--out", source],
+        ["sips", "-c", "1040", "1040", "desktop/assets/Pajama-Bridge-v2.png", "--out", source],
         check=True,
     )
     sizes = [16, 20, 24, 32, 48, 64, 128, 256]

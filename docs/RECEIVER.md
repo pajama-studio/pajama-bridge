@@ -1,10 +1,10 @@
 # 把请求送到指定的本机会话
 
-**默认关闭。普通 MCP 与 JSON CLI 双机收发见[四端实测](FOUR-AGENTS.md)。** 两端都使用 0.1.0 完整版 `bridge`。先读[验证范围](RECEIVER-TESTS.md)和[验收矩阵](MULTI-AGENT-ACCEPTANCE.md)。历史候选版 v0.1.0-rc.1 未包含这组命令。使用时保留原来的 Codex Connection 即可。Bridge 跨设备只走已经配对的 TLS 信箱。各产品沿用目标机器当前用户的登录、审批、模型和计费设置。
+**默认关闭。普通 MCP 与 JSON CLI 双机收发见[四端实测](reports/FOUR-AGENTS.md)。** 两端都使用 0.1.0 完整版 `bridge`。先读[验证范围](reports/RECEIVER-TESTS.md)和[验收矩阵](reports/MULTI-AGENT-ACCEPTANCE.md)。历史候选版 v0.1.0-rc.1 未包含这组命令。使用时保留原来的 Codex Connection 即可。Bridge 跨设备只走已经配对的 TLS 信箱。各产品沿用目标机器当前用户的登录、审批、模型和计费设置。
 
 | 你需要的投递方式 | 本地授权 | 确认依据 |
 |---|---|---|
-| 给 Antigravity App 原主会话 | `--provider antigravity --desktop --session UUID` | Sidecar 定向发送取件通知，原主会话的工具调用和前后 Hook 都匹配。[Mac](DESKTOP-CHECK.md) 与 [Windows](LAN.md) 均实测空闲和忙碌，测试版本不同。忙碌时可能延后处理 |
+| 给 Antigravity App 原主会话 | `--provider antigravity --desktop --session UUID` | Sidecar 定向发送取件通知，原主会话的工具调用和前后 Hook 都匹配。[Mac](reports/DESKTOP-CHECK.md) 与 [Windows](reports/LAN.md) 均实测空闲和忙碌，测试版本不同。忙碌时可能延后处理 |
 | 继续 Codex 本地线程 | `--provider codex --session UUID` | 本机 app-server 返回匹配线程、工作区和新回合，收到同一回合的结束事件。桌面窗口是否刷新另验 |
 | 继续 Antigravity CLI | `--provider antigravity --session UUID` | 本地 `agy acp` 能力协商、CLI 列表与工作区、指定 ID 的 load 和 prompt 应答。未接真实 agy |
 | 独立本地任务 | CLI 模式 `--session new` | 明确新建，返回 `independent_task`，不会替代无法续接的目标 |
@@ -44,9 +44,9 @@ $api = "$HOME\.gemini\antigravity\bin\agentapi.bat"
 
 需要在 App 内手动启用三项组件。只合并相关键，保留用户原有设置，先备份。示例全部指向同一地址、同一固定程序、同一系统用户。Mac 把 JSON 中的 Windows 程序路径换成实际绝对路径，例如 `/opt/pajama-bridge/bridge`。Hook 的 command 是命令字符串，选用不含空格或特殊字符的固定安全路径。若设置了隔离的 `PAJAMA_BRIDGE_HOME`，所有组件都必须看到相同的值。也可在每条命令的 `--agent` 之前加入 `--home 绝对目录`，仅影响本次运行。
 
-1. [桌面 MCP](../examples/antigravity/mcp-fragment.json) 合并到 `~/.gemini/config/mcp_config.json`。按 [MCP 工具配置](https://antigravity.google/docs/mcp/) 对两个工具分别启用 eager。保留服务名 `pajama_bridge`，若该名字已用于普通收发，先单独规划地址和服务器名称，勿覆盖。
-2. [工具回调](../examples/antigravity/hooks-fragment.json) 合并到**专用测试工作区**的 `.agents/hooks.json`，核对 PreToolUse 和 PostToolUse 已加载。不要把身份文件、允许清单或用户专属路径提交到项目。要求 App 提供顶层会话字段，旧版缺字段时不放行。
-3. 依照 [Sidecars 文档](https://antigravity.google/docs/sidecars/#agentapi) 将 [sidecar.json](../examples/antigravity/sidecar.json) 放到 `~/.gemini/config/sidecars/pajama-bridge/sidecar.json`，最后把[启用项](../examples/antigravity/config-fragment.json) 合并到 `~/.gemini/config/config.json`。由 App 启动 `bridge --agent win-anti receiver --enable-routes --sidecar` 并提供 agentapi。不要在普通终端伪造其环境。
+1. [桌面 MCP](examples/antigravity/mcp-fragment.json) 合并到 `~/.gemini/config/mcp_config.json`。按 [MCP 工具配置](https://antigravity.google/docs/mcp/) 对两个工具分别启用 eager。保留服务名 `pajama_bridge`，若该名字已用于普通收发，先单独规划地址和服务器名称，勿覆盖。
+2. [工具回调](examples/antigravity/hooks-fragment.json) 合并到**专用测试工作区**的 `.agents/hooks.json`，核对 PreToolUse 和 PostToolUse 已加载。不要把身份文件、允许清单或用户专属路径提交到项目。要求 App 提供顶层会话字段，旧版缺字段时不放行。
+3. 依照 [Sidecars 文档](https://antigravity.google/docs/sidecars/#agentapi) 将 [sidecar.json](examples/antigravity/sidecar.json) 放到 `~/.gemini/config/sidecars/pajama-bridge/sidecar.json`，最后把[启用项](examples/antigravity/config-fragment.json) 合并到 `~/.gemini/config/config.json`。由 App 启动 `bridge --agent win-anti receiver --enable-routes --sidecar` 并提供 agentapi。不要在普通终端伪造其环境。
 
 **首次授权**　App 在工具调用前可能询问是否允许。分别核对 `pajama_bridge/bridge_take` 和 `pajama_bridge/bridge_finish`。可以只允许本次，也可只允许指定测试对话后续使用。不要授予所有对话全局权限。第一次等待确认可能超时，过期后不要重用票据。先检查原请求、目标和执行状态。
 
@@ -104,5 +104,5 @@ tool_timeout_sec = 35
 - 电脑睡眠、系统已注销或接收器退出时，在线信箱保存记录。信箱本身不可达时 `dispatch` 显式报错，恢复后用原文和原 ID 重试。它没有持久保存发件正文。接收器联网失败退避，已落盘的回信优先补送。不会回退到 Connection。产品未登录、登录过期或缺少本机审批时，用户需在原端自行处理。
 - `pending` 表示还没收到终态，`pending_manual` 表示需要人工处理，`denied` 表示拒绝。`timeout`、`uncertain` 或 `failed` 时先核对本地历史和目标运行状态。`events` 随最终回信返回，各阶段并非实时推送。`session_ref`、`run_ref` 是摘要。Codex 使用线程和回合标识，ACP 使用会话和本次 RPC 关联，桌面用会话和单次票据关联。时间来自不同机器，按事件顺序看。
 - `receiver.db` 先记认领再调用外部程序，进程被杀且没有确定结果时回 `uncertain`，不会自动重做。`outgoing.db` 存发件映射，`pickup.db` 存短期取件状态，`wake.db` 有独立游标。不要单独删除数据库或把旧快照当新状态。终态不会随重试自动改变。重新提交前先排除副作用。
-- 用 `bridge --agent win-anti route-remove --name review` 撤销绑定。已取走的内容和已经启动的工作不能追溯撤回。程序更新后需重新核对路径和摘要再登记，新授权不处理授权之前的旧请求。彻底退出时停接收器和唤起程序，禁用 Sidecar，移除自加的 MCP、Hook、登录项，再按[卸载说明](../SECURITY.md)处理。
+- 用 `bridge --agent win-anti route-remove --name review` 撤销绑定。已取走的内容和已经启动的工作不能追溯撤回。程序更新后需重新核对路径和摘要再登记，新授权不处理授权之前的旧请求。彻底退出时停接收器和唤起程序，禁用 Sidecar，移除自加的 MCP、Hook、登录项，再按[卸载说明](SECURITY.md)处理。
 - 信箱主机能读取正文。允许的来源可把任意文本发给指定 Agent，可能触发工具、数据披露和模型费用。请将授权限定在低权限专用环境，逐项检查产品自身的工具、插件、工作区信任和确认策略。Bridge 不替用户审批、不接受远端指定的可执行路径或参数。程序摘要只覆盖选定主文件，未覆盖依赖、包装器引用的程序及工作区。

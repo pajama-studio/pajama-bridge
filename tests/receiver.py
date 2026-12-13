@@ -188,6 +188,7 @@ def check_examples():
     def load(name):
         path = (
             Path(__file__).resolve().parents[1]
+            / "docs"
             / "examples"
             / "antigravity"
             / (name + ".json")

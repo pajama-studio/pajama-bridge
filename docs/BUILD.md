@@ -25,7 +25,7 @@ Go 使用 trimpath、禁用 CGO、移除调试符号和 build ID，Rust 使用�
 
 ```sh
 go mod verify
-gofmt -l ./*.go
+gofmt -l main.go internal tests/receiverfixture
 go vet ./...
 go test -race ./...
 cargo fmt --manifest-path lite/Cargo.toml --check
@@ -46,7 +46,7 @@ python3 tests/receiver.py dist/bridge dist/receiver-fixture --slow-approval
 'dist/Pajama Bridge.app/Contents/MacOS/PajamaBridge' --ui-check
 python3 tests/panel.py 'dist/Pajama Bridge.app'
 python3 tests/bench.py dist/bridge
-BRIDGE_SOAK_SECONDS=300 go test -count=1 -v -run '^TestSoak$' -timeout 10m
+BRIDGE_SOAK_SECONDS=300 go test -count=1 -v -run '^TestSoak$' -timeout 10m ./internal/bridge
 ```
 
 Windows 使用 `go test ./...`、`python` 和 `.exe` 后缀，PowerShell 用 `$env:BRIDGE_LITE = "$PWD\dist\bridge-lite.exe"` 设置变量，结束后清除当前会话的该变量。迁移验证可用 `python3 tests/upgrade.py <旧版可执行文件> dist/bridge`，旧版基准为 d3a57d1。性能脚本依赖 macOS 的 ps。实机验收仍需在相同版本的两台设备上核对配对、双向文件哈希、图标、通知点击、拒绝权限、缩放和断网恢复。
@@ -69,7 +69,7 @@ done
 python3 scripts/privacy.py HEAD packages/preview/*.zip
 ```
 
-交叉构建仅供传到对应机器后测试。验收请参考[接收器复测](RECEIVER-TESTS.md)。
+交叉构建仅供传到对应机器后测试。验收请参考[接收器复测](reports/RECEIVER-TESTS.md)。
 
 ## 发布
 
@@ -81,7 +81,7 @@ python3 scripts/privacy.py HEAD packages/preview/*.zip
 
 公开仓库的 Actions 只执行构建、测试及短期产物上传。未打标签的整包以 snapshot 命名，避免与同一版本常量的旧发布包混淆。现有候选发布任务要求私有仓库和匹配的版本标签，公开可见性下不会创建 Release。下列历史流程仅用于获授权的私有候选版，不应复用旧标签。
 
-1. 确保版本在 `state.go`、`lite/Cargo.toml` 和锁文件中一致，更新 Mac Info.plist 版本和构建编号、变更记录、报告、第三方声明。使用干净的同一提交在三个目标测试。`python3 scripts/privacy.py main` 检查 main 历史中常见泄漏模式，另行人工检查素材、提交者信息、其他分支、标签和发布记录。
+1. 确保版本在 `internal/bridge/state.go`、`lite/Cargo.toml` 和锁文件中一致，更新 Mac Info.plist 版本和构建编号、变更记录、报告、第三方声明。使用干净的同一提交在三个目标测试。`python3 scripts/privacy.py main` 检查 main 历史中常见泄漏模式，另行人工检查素材、提交者信息、其他分支、标签和发布记录。
 2. `main` 推送、PR 和手动运行执行原生矩阵。工作流在私有仓库且版本标签匹配 `vX.Y.Z-rc.N` 时才能发布预发行版。推送标签或在该标签手动运行并选 publish。三项原生任务全部成功才归并发布，失败后不自动降级。不要复用已发布标签。
 3. Actions 无法启动时，只有在获得本地候选授权后，才从相同源码构建并手动发布私有预发行版。必须明确未验收平台和交叉构建范围，保留校验单。示例命令假设三个已测输出目录位于 `dist` 下。
 
@@ -96,7 +96,7 @@ for name in Mac-Apple-Silicon Mac-Intel Windows-x64; do
 done
 (cd packages && shasum -a 256 Pajama-Bridge-*.zip > SHA256SUMS.txt)
 python3 scripts/privacy.py HEAD packages/*.zip
-gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Pajama Bridge $RELEASE_TAG" --notes-file CHANGELOG.md packages/*.zip packages/SHA256SUMS.txt
+gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Pajama Bridge $RELEASE_TAG" --notes-file docs/CHANGELOG.md packages/*.zip packages/SHA256SUMS.txt
 gh release download "$RELEASE_TAG" --dir verify
 (cd verify && shasum -a 256 -c SHA256SUMS.txt)
 ```

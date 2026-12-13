@@ -21,7 +21,7 @@ if options.agent_preview and tag:
     parser.error("Agent previews cannot be published as a release")
 dest.mkdir(parents=True, exist_ok=True)
 version = re.search(
-    r'version\s*=\s*"([^"]+)"', (root / "state.go").read_text(encoding="utf-8")
+    r'version\s*=\s*"([^"]+)"', (root / "internal/bridge/state.go").read_text(encoding="utf-8")
 ).group(1)
 if f'version = "{version}"' not in (root / "lite/Cargo.toml").read_text(
     encoding="utf-8"
@@ -49,41 +49,38 @@ if not options.agent_preview:
             ]
         )
 documents = [
+    "LICENSE",
     "PROMPT.md",
     "docs/AGENT-START.md",
-    "docs/RECEIVER.md",
-    "docs/RECEIVER-TESTS.md",
-    "docs/DESKTOP-CHECK.md",
-    "docs/FOUR-AGENTS.md",
-    "docs/LAN.md",
-    "docs/PERFORMANCE.md",
-    "docs/performance.json",
-    "docs/MULTI-AGENT-ACCEPTANCE.md",
-    "examples/antigravity/config-fragment.json",
-    "examples/antigravity/hooks-fragment.json",
-    "examples/antigravity/mcp-fragment.json",
-    "examples/antigravity/sidecar.json",
-    "SECURITY.md",
-    "LICENSE",
-    "NOTICE.md",
-    "THIRD_PARTY_NOTICES.txt",
-    "docs/快速上手.md",
     "docs/AGENTS.md",
-    "docs/SEGMENTS.md",
     "docs/BUILD.md",
+    "docs/CHANGELOG.md",
+    "docs/CONTRIBUTING.md",
+    "docs/README.md",
+    "docs/RECEIVER.md",
+    "docs/SECURITY.md",
+    "docs/SEGMENTS.md",
+    "docs/SPEC.md",
+    "docs/examples/antigravity/config-fragment.json",
+    "docs/examples/antigravity/hooks-fragment.json",
+    "docs/examples/antigravity/mcp-fragment.json",
+    "docs/examples/antigravity/sidecar.json",
+    "docs/legal/NOTICE.md",
+    "docs/legal/THIRD_PARTY_NOTICES.txt",
+    "docs/reports/DESKTOP-CHECK.md",
+    "docs/reports/FOUR-AGENTS.md",
+    "docs/reports/LAN.md",
+    "docs/reports/MULTI-AGENT-ACCEPTANCE.md",
+    "docs/reports/PERFORMANCE.md",
+    "docs/reports/RECEIVER-TESTS.md",
+    "docs/reports/TESTS.md",
+    "docs/reports/performance.json",
+    "docs/快速上手.md",
 ]
 if options.agent_preview:
     label = "Agent-preview"
 else:
-    documents.extend(
-        [
-            "README.md",
-            "CHANGELOG.md",
-            "CONTRIBUTING.md",
-            "docs/SPEC.md",
-            "docs/TESTS.md",
-        ]
-    )
+    documents.append("README.md")
     label = tag or "snapshot"
 if (root / "PROMPT.md").read_bytes() not in (binary / cli).read_bytes():
     parser.error("The binary does not contain the current Agent prompt")

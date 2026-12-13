@@ -21,4 +21,4 @@
 
 `whoami` 只核对本机名字，`devices` 检查与信箱连通以及已登记的地址。发给设备的消息不会自动进入某个 Agent。收到序号表示已经存进信箱，收到与原序号关联的回信才能确认对方答复。需要对方处理的内容仍受对方授权限制。同一操作系统用户下的程序可能共享文件权限，信箱主机可以读内容。
 
-[四端 12 个方向实测](FOUR-AGENTS.md) · [双会话实测](DESKTOP-CHECK.md) · [协议覆盖与未测范围](RECEIVER-TESTS.md) · [安全和卸载](../SECURITY.md) · [授权说明](../NOTICE.md)
+[四端 12 个方向实测](reports/FOUR-AGENTS.md) · [双会话实测](reports/DESKTOP-CHECK.md) · [协议覆盖与未测范围](reports/RECEIVER-TESTS.md) · [安全和卸载](SECURITY.md) · [授权说明](legal/NOTICE.md)

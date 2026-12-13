@@ -55,7 +55,7 @@ jobs:
       - name: Static checks and unit tests
         run: |
           go mod verify
-          unformatted="$(gofmt -l ./*.go tests/receiverfixture/*.go)"
+          unformatted="$(gofmt -l main.go internal tests/receiverfixture)"
           if [[ -n "$unformatted" ]]; then
             printf 'Run gofmt on these files\n%s\n' "$unformatted"
             exit 1
@@ -141,4 +141,4 @@ jobs:
             unzip -tq "Pajama-Bridge-$tag-$p.zip"
           done
           sha256sum -- *.zip > SHA256SUMS.txt
-          gh release create "$tag" --verify-tag --prerelease --title "Pajama Bridge $tag" --notes-file ../CHANGELOG.md ./*.zip SHA256SUMS.txt
+          gh release create "$tag" --verify-tag --prerelease --title "Pajama Bridge $tag" --notes-file ../docs/CHANGELOG.md ./*.zip SHA256SUMS.txt
