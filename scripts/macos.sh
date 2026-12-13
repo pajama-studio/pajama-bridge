@@ -14,7 +14,7 @@ compile(){
 }
 compile "$arch" "$app/Contents/MacOS/PajamaBridge"
 mkdir -p "$tmp/Bridge.iconset"
-sips -c 1120 1120 desktop/Pajama-Bridge.png --out "$tmp/icon.png" >/dev/null
+sips -c 1040 1040 assets/Pajama-Bridge-v2.png --out "$tmp/icon.png" >/dev/null
 sips -Z 66 "$tmp/icon.png" --out "$app/Contents/Resources/Menu.png" >/dev/null
 for s in 16 32 64 128 256 512; do
  sips -Z "$s" "$tmp/icon.png" --out "$tmp/Bridge.iconset/icon_${s}x${s}.png" >/dev/null

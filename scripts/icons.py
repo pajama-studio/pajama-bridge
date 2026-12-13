@@ -7,7 +7,7 @@ from pathlib import Path
 with tempfile.TemporaryDirectory() as d:
     root=Path(d)
     source=root/"trim.png"
-    subprocess.run(["sips","-c","1120","1120","desktop/Pajama-Bridge.png","--out",source],check=True)
+    subprocess.run(["sips","-c","1040","1040","assets/Pajama-Bridge-v2.png","--out",source],check=True)
     sizes=[16,20,24,32,48,64,128,256]
     header=struct.pack("<HHH",0,1,len(sizes))
     images=b""
