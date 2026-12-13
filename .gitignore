@@ -1,0 +1,11 @@
+dist/
+bridge
+bridge.exe
+*.test
+*.db
+*.tmp
+*.pem
+identity.json
+*.queue
+.env*
+.DS_Store
