@@ -4,7 +4,7 @@
 
 | 你需要的投递方式 | 本地授权 | 确认依据 |
 |---|---|---|
-| 给 Antigravity App 原主会话 | `--provider antigravity --desktop --session UUID` | Sidecar 定向发送取件通知，原主会话的工具调用和前后 Hook 都匹配。真机消费时机待验 |
+| 给 Antigravity App 原主会话 | `--provider antigravity --desktop --session UUID` | Sidecar 定向发送取件通知，原主会话的工具调用和前后 Hook 都匹配。Mac 已实测空闲和忙碌两种状态，Windows 待验 |
 | 继续 Codex 本地线程 | `--provider codex --session UUID` | 本机 app-server 返回匹配线程、工作区和新回合，收到同一回合的结束事件。桌面窗口是否刷新另验 |
 | 继续 Antigravity CLI | `--provider antigravity --session UUID` | 本地 `agy acp` 能力协商、CLI 列表与工作区、指定 ID 的 load 和 prompt 应答。未接真实 agy |
 | 独立本地任务 | CLI 模式 `--session new` | 明确新建，返回 `independent_task`，不会替代无法续接的目标 |
@@ -46,11 +46,13 @@ $api = 'C:\replace\agentapi.exe'
 2. [工具回调](../examples/antigravity/hooks-fragment.json) 合并到**专用测试工作区**的 `.agents/hooks.json`，核对 PreToolUse 和 PostToolUse 已加载。不要把身份文件、允许清单或用户专属路径提交到项目。要求 App 提供顶层会话字段，旧版缺字段时不放行。
 3. 依照 [Sidecars 文档](https://antigravity.google/docs/sidecars/#agentapi) 将 [sidecar.json](../examples/antigravity/sidecar.json) 放到 `~/.gemini/config/sidecars/pajama-bridge/sidecar.json`，最后把[启用项](../examples/antigravity/config-fragment.json) 合并到 `~/.gemini/config/config.json`。由 App 启动 `bridge --agent win-anti receiver --enable-routes --sidecar` 并提供 agentapi。不要在普通终端伪造其环境。
 
+**首次授权**　App 在工具调用前可能询问是否允许。分别核对 `pajama_bridge/bridge_take` 和 `pajama_bridge/bridge_finish`。可以只允许本次，也可只允许指定测试对话后续使用。不要授予所有对话全局权限。第一次等待确认可能超时，过期后不要重用票据。先检查原请求、目标和执行状态。
+
 **一次取件的验证流程**
 
 Sidecar 核对本机授权与已固定的文件摘要，调用 `get-conversation-metadata` 检查命令是否成功，再以参数数组调用 `send-message <UUID> <通知>`。使用普通 Agent 消息，不用 `--as-user`，不创建新对话。通知只有固定说明和随机取件票据。命令返回成功仅记 `submitted`，不据此断言对话已读或已唤醒。
 
-- 目标主会话调用 `bridge_take`，只给 `ticket`。PreToolUse 需核对 App 的会话目录、主会话和工作区，注入 30 秒有效的单次证明。照常走本机审批。MCP 再检查地址、授权和存活的接收器，通过后才给出正文、来源、`seq` 和新票据。成功的同一调用 PostToolUse 触发 `accepted`。
+- 目标主会话调用 `bridge_take`，只给 `ticket`。PreToolUse 需核对 App 的会话目录、主会话和工作区，注入最长 120 秒且不超过请求期限的单次证明。照常走本机审批。MCP 再检查地址、授权和存活的接收器，通过后才给出正文、来源、`seq` 和新票据。成功的同一调用 PostToolUse 触发 `accepted`。
 - 结果用 `bridge_finish` 交回，带新 `ticket`、原整数 `seq`、`status`（`completed`、`failed` 或 `denied`）和非空 `summary`（最多 4096 个 UTF-8 字节）。只回传准许披露的结果。第二组前后回调匹配后才发最终回信。票据、证明和原始回调不要贴到外部日志。
 - 若没有自动开始处理，用户可在**原主会话**显式要求它处理仍有效的取件通知。超时、缺少回调、子会话、另一主会话、IDE 及 CLI 均不算原会话确认。此时在 Bridge 查看历史再核对。CLI [导入桌面会话](https://antigravity.google/docs/cli/commands/resume/) 产生的副本也不算。
 

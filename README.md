@@ -4,6 +4,12 @@
 
 [中文入门](docs/快速上手.md) · [Agent 接入](docs/AGENTS.md) · [本版更新](CHANGELOG.md) · [测试报告](docs/TESTS.md) · [安全与卸载](SECURITY.md)
 
+## 让任意 Agent 上手
+
+把 [PROMPT.md](PROMPT.md) 交给支持 MCP 或本地命令的 Agent 即可了解收发规则。先为它配好独立地址。开发分支的完整版可用 `bridge --agent mac-codex prompt` 生成带本机身份的说明。stdio MCP 初始化也会返回同一份说明。无需让 Agent 读取整个仓库。
+
+[新手接入](docs/AGENT-START.md) · [四个地址与双向示例](docs/AGENTS.md) · [Mac 桌面双会话实测](docs/DESKTOP-CHECK.md) · [会话授权与撤销](docs/RECEIVER.md)
+
 ## 从哪里启动
 
 - Mac 打开 `Pajama Bridge.app`，从顶部紫色桥拱创建信箱。选定可信网卡地址后才会监听。生成一次性邀请并通过可信渠道交给对方。
@@ -32,7 +38,7 @@
 
 需要 MCP 时，把 `bridge --agent mac-codex mcp` 作为本机 stdio 入口。详见 [Codex 与 Antigravity 配置样例](docs/AGENTS.md)。独立地址隔离收件和游标，同一系统用户的程序仍可读取彼此的本地凭据。主机可读信箱内容。默认不执行消息或启动其他应用。
 
-开发分支提供默认关闭的[本机会话接收器](docs/RECEIVER.md)。可限定来源、工作区和目标会话，按请求 ID 取回结果。已发布的候选包仍使用原来的接口。真实 CLI、模拟回调和待验桌面行为分别记录在[多 Agent 复测报告](docs/RECEIVER-TESTS.md)。
+开发分支提供默认关闭的[本机会话接收器](docs/RECEIVER.md)。可限定来源、工作区和目标会话，按请求 ID 取回结果。已发布的候选包仍使用原来的接口。真实桌面、CLI、模拟回调和待验项分别记录在[多 Agent 复测报告](docs/RECEIVER-TESTS.md)。
 
 ## 验收与协作
 

@@ -39,6 +39,9 @@ python3 tests/integration.py dist/bridge --count 128
 BRIDGE_LITE=dist/bridge-lite python3 tests/integration.py dist/bridge --count 128
 python3 tests/recovery.py dist/bridge dist/bridge-lite
 python3 tests/agents.py dist/bridge
+./dist/bridge prompt | cmp - PROMPT.md
+go build -o dist/receiver-fixture ./tests/receiverfixture
+python3 tests/receiver.py dist/bridge dist/receiver-fixture --slow-approval
 # macOS
 'dist/Pajama Bridge.app/Contents/MacOS/PajamaBridge' --ui-check
 python3 tests/panel.py 'dist/Pajama Bridge.app'
@@ -47,6 +50,26 @@ BRIDGE_SOAK_SECONDS=300 go test -count=1 -v -run '^TestSoak$' -timeout 10m
 ```
 
 Windows 使用 `go test ./...`、`python` 和 `.exe` 后缀，PowerShell 用 `$env:BRIDGE_LITE = "$PWD\dist\bridge-lite.exe"` 设置变量，结束后清除当前会话的该变量。迁移验证可用 `python3 tests/upgrade.py <旧版可执行文件> dist/bridge`，旧版基准为 d3a57d1。性能脚本依赖 macOS 的 ps。实机验收仍需在相同版本的两台设备上核对配对、双向文件哈希、图标、通知点击、拒绝权限、缩放和断网恢复。
+
+## 只为 Agent 构建本地预览
+
+只需 Go 和 Python。用单独目录存放预览，避免与已发布的同版本号候选混用。以下命令从当前源码在 Mac 上生成三种 CLI 预览包。目标标识对应操作系统和架构。每个压缩包包括同一份提示词、本机接入说明、测试边界、授权声明和可执行文件。它不含桌面 UI、已配对身份或真实用户配置。脚本会检查二进制中包含当前提示词，设置了 RELEASE_TAG 时会拒绝预览。
+
+```sh
+set -eu
+for spec in darwin:arm64:Mac-Apple-Silicon/bridge darwin:amd64:Mac-Intel/bridge windows:amd64:Windows-x64/bridge.exe; do
+  item=${spec##*:}
+  target=${spec%:*}
+  name=${item%/*}
+  mkdir -p "dist/$name"
+  GOOS=${target%:*} GOARCH=${target#*:} CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "dist/$item" .
+  python3 scripts/package.py "$name" "dist/$name" packages/preview --agent-preview
+done
+(cd packages/preview && shasum -a 256 Pajama-Bridge-Agent-preview-*.zip > SHA256SUMS.txt)
+python3 scripts/privacy.py HEAD packages/preview/*.zip
+```
+
+交叉构建仅供传到对应机器后测试。验收请参考[接收器复测](RECEIVER-TESTS.md)。
 
 ## 发布
 

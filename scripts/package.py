@@ -1,17 +1,23 @@
 """Archive an allowlist; never include a workspace, local profile or signing material."""
+import argparse
 from pathlib import Path
 import hashlib
 import os
 import re
-import sys
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-platform = sys.argv[1]
-if platform not in ("Mac-Apple-Silicon", "Mac-Intel", "Windows-x64"):
-    raise ValueError("Unknown target")
-binary = Path(sys.argv[2])
-dest = Path(sys.argv[3])
+parser = argparse.ArgumentParser()
+parser.add_argument(
+    "platform", choices=["Mac-Apple-Silicon", "Mac-Intel", "Windows-x64"]
+)
+parser.add_argument("binary", type=Path)
+parser.add_argument("dest", type=Path)
+parser.add_argument("--agent-preview", action="store_true")
+options = parser.parse_args()
+platform, binary, dest = options.platform, options.binary, options.dest
+if options.agent_preview and os.getenv("RELEASE_TAG"):
+    parser.error("Agent previews cannot be published as a release")
 dest.mkdir(parents=True, exist_ok=True)
 version = re.search(
     r'version\s*=\s*"([^"]+)"', (root / "state.go").read_text(encoding="utf-8")
@@ -38,22 +44,43 @@ names = (
         "Pajama Bridge.app/Contents/_CodeSignature/CodeResources",
     ]
 )
-assets = {name: binary / name for name in names}
-for name in [
-    "README.md",
-    "CHANGELOG.md",
-    "CONTRIBUTING.md",
+documents = [
+    "PROMPT.md",
+    "docs/AGENT-START.md",
+    "docs/RECEIVER.md",
+    "docs/RECEIVER-TESTS.md",
+    "docs/DESKTOP-CHECK.md",
+    "docs/MULTI-AGENT-ACCEPTANCE.md",
+    "examples/antigravity/config-fragment.json",
+    "examples/antigravity/hooks-fragment.json",
+    "examples/antigravity/mcp-fragment.json",
+    "examples/antigravity/sidecar.json",
     "SECURITY.md",
     "NOTICE.md",
     "THIRD_PARTY_NOTICES.txt",
     "docs/快速上手.md",
     "docs/AGENTS.md",
     "docs/BUILD.md",
-    "docs/SPEC.md",
-    "docs/TESTS.md",
-]:
-    assets[name] = root / name
-archive = dest / f"Pajama-Bridge-v{version}-{platform}.zip"
+]
+if options.agent_preview:
+    names = ["bridge.exe" if win else "bridge"]
+    if (root / "PROMPT.md").read_bytes() not in (binary / names[0]).read_bytes():
+        parser.error("The binary does not contain the current Agent prompt")
+    label = "Agent-preview"
+else:
+    documents.extend(
+        [
+            "README.md",
+            "CHANGELOG.md",
+            "CONTRIBUTING.md",
+            "docs/SPEC.md",
+            "docs/TESTS.md",
+        ]
+    )
+    label = f"v{version}"
+assets = {name: binary / name for name in names}
+assets.update({name: root / name for name in documents})
+archive = dest / f"Pajama-Bridge-{label}-{platform}.zip"
 with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
     for name, path in sorted(assets.items()):
         if path.is_symlink():
@@ -68,7 +95,7 @@ with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
         info.create_system = 3
         info.external_attr = (
             0o100755
-            if name in names and "." not in path.name or name.endswith(".exe")
+            if name in names and ("." not in path.name or name.endswith(".exe"))
             else 0o100644
         ) << 16
         z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)

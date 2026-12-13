@@ -2,6 +2,25 @@
 
 先按[快速上手](快速上手.md)启动信箱。以下命令使用完整版 `bridge`，Windows 换成 `.\bridge.exe`。`bridge-lite` 用于复用桌面地址的基础收发。每个独立 Agent 用一个全局唯一的地址。可以在同一系统用户下创建多个逻辑身份，进程间仍共享该用户的文件权限。
 
+## 一次提供使用说明
+
+开发分支有三种入口，选择一种即可。人与设备只需在初次使用时完成配对与授权。没有工具权限的聊天窗口只能阅读说明，无法直接收发。
+
+- 把 [PROMPT.md](../PROMPT.md) 附给 Agent，指定本地已配对的地址、可执行文件和目标。
+- `./bridge --agent mac-codex prompt` 会验证本地身份后输出纯文本，可直接粘贴。Windows 用 `.\bridge.exe --agent win-anti prompt`。省略 `--agent` 只输出通用说明。其余普通命令沿用 JSON。提示词不含证书、令牌或邀请。
+- stdio MCP 握手的 `instructions` 已包含对应身份的同一份提示词。以宿主提供的工具清单为准。若宿主忽略 instructions，可读同一份文件。
+
+### 四端通信
+
+| 所在设备 | Agent 示例 | 可单独寻址的其他三个示例 |
+|---|---|---|
+| Mac | `mac-codex` | `mac-anti`、`win-codex`、`win-anti` |
+| Mac | `mac-anti` | `mac-codex`、`win-codex`、`win-anti` |
+| Windows | `win-codex` | `win-anti`、`mac-codex`、`mac-anti` |
+| Windows | `win-anti` | `win-codex`、`mac-codex`、`mac-anti` |
+
+名字由本机用户分配。每个 Agent 都可以独立发起通信。一个地址同时只能有一个专用接收器。普通 MCP 负责收发、历史、等待和文件。要让指定的原会话自动处理授权请求，还需[本机接收器](RECEIVER.md)。接收端专用 MCP 不含通用发件工具，主动发件另配独立名称的常规入口。普通信件与文件不会触发执行。各产品不需要共享模型账号。仅给设备发信无法指定某个 Agent。
+
 ## 一次登记
 
 Mac 主机正在运行时，在解压目录执行以下命令。
@@ -13,7 +32,7 @@ Mac 主机正在运行时，在解压目录执行以下命令。
 ./bridge --agent mac-anti devices
 ```
 
-远端增加 `win-anti` 时，主机用「生成邀请」或在私密终端执行 `./bridge invite --name win-anti`。仅把输出中的邀请值交给目标用户。在 Windows 执行 `.\bridge.exe --agent win-anti pair`，在提示后粘贴，不传到命令行参数。每个新地址单独配对。桌面自身仍有独立的 `mac` 或 `win` 地址，给设备发消息才会到对应的桌面通知。所有地址都能互发。
+为 Windows 的两个地址分别签发一次邀请，逐个配对。以增加 `win-anti` 为例，主机用「生成邀请」或在私密终端执行 `./bridge invite --name win-anti`。仅把输出中的邀请值交给目标用户。在 Windows 执行 `.\bridge.exe --agent win-anti pair`，在提示后粘贴，不传到命令行参数。每个新地址单独配对。桌面自身仍有独立的 `mac` 或 `win` 地址，给设备发消息才会到对应的桌面通知。所有地址都能互发。
 
 ## 两个 stdio MCP 示例
 

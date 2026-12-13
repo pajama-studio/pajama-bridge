@@ -79,13 +79,14 @@ jobs:
           full=dist/bridge${{ matrix.ext }}
           lite=dist/bridge-lite${{ matrix.ext }}
           "$full" self-test
+          "$full" prompt | cmp - PROMPT.md
           "$lite" self-test
           python tests/integration.py "$full" --count 48
           BRIDGE_LITE=$lite python tests/integration.py "$full" --count 48
           python tests/recovery.py "$full" "$lite"
           python tests/agents.py "$full"
           go build -o "$RUNNER_TEMP/receiver-fixture${{ matrix.ext }}" ./tests/receiverfixture
-          python tests/receiver.py "$full" "$RUNNER_TEMP/receiver-fixture${{ matrix.ext }}"
+          python tests/receiver.py "$full" "$RUNNER_TEMP/receiver-fixture${{ matrix.ext }}" --slow-approval
       - if: runner.os == 'macOS'
         run: |
           'dist/Pajama Bridge.app/Contents/MacOS/PajamaBridge' --ui-check

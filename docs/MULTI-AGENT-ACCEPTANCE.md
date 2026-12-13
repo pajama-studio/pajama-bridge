@@ -52,7 +52,7 @@
 
 ## 优先验收 · Antigravity 已运行的桌面对话
 
-**已确认接口，尚未向真实对话投递。** 2026-12-13 在 Mac 上确认 Antigravity App 2.39.0 正在运行。Antigravity IDE 2.10.0 单独安装，未发现 IDE 主进程。进程状态用于判断是否需要启动。投递地址由本机用户绑定的会话确定。
+**接口核对与[后续双会话实测](DESKTOP-CHECK.md)。** 2026-12-13 在 Mac 上确认 Antigravity App 2.39.0 正在运行。Antigravity IDE 2.10.0 单独安装，未发现 IDE 主进程。进程状态用于判断是否需要启动。投递地址由本机用户绑定的会话确定。
 
 - [Google Sidecars](https://antigravity.google/docs/sidecars/#agentapi) 说明桌面应用可管理用户启用的后台组件，并为其提供 `agentapi`。本机核对了 `agentapi --help`、`agentapi get-conversation-metadata --help`、`agentapi send-message --help`。普通投递采用 `agentapi send-message <recipient_id> <content>`。优先用专用测试 Agent 消息。以用户身份续谈涉及另一种授权，默认不开启。
 - [Google Hooks](https://antigravity.google/docs/hooks/) 提供会话和工作区标识。经用户选择后，将设备、工作区、产品及准确的 `conversationId` 绑定到目标地址。核对顶层会话与子会话的区别，不能只比对共同的 `rootConversationId`。只保存测试所需的关联结果，不收集完整聊天历史。
@@ -69,7 +69,7 @@
 | 测试对象 | 状态 | 下一个通过依据 |
 |---|---|---|
 | 本机桌面进程及公开命令帮助 | 已核对 | 换版本时复核 |
-| 空闲原主会话 | 待实测 | 原会话自动开始处理并正确回传第一条短码 |
-| 工作中原主会话 | 待实测 | 记录实际接收时机，第二条短码只回一次 |
-| 同工作区的非目标会话 | 待实测 | 未收到任何一条，未新建副本 |
+| 空闲原主会话 | Mac 通过 1 次，Windows 待验 | 原会话自动开始处理并正确回传第一条短码 |
+| 工作中原主会话 | Mac 通过 1 次，Windows 待验 | 记录实际接收时机，第二条短码只回一次 |
+| 同工作区的非目标会话 | Mac 通过，Windows 待验 | 未收到任何一条，未新建副本 |
 | 另一账号和另一台机器 | 待实测 | 两端保留自己的授权，收发证据贯通 |

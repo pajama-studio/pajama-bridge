@@ -1,0 +1,2 @@
+# Keep the embedded CLI and MCP guide byte-identical on all build hosts.
+PROMPT.md text eol=lf

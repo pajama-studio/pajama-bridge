@@ -1,20 +1,20 @@
 # 多 Agent 接收器复测
 
-**2026-12-13 · 本地开发分支 `codex/local-agent-receiver`，实现截至 `3212811`。** 对照 [MULTI-AGENT-ACCEPTANCE](MULTI-AGENT-ACCEPTANCE.md)（`965f409`、`84e8bf4`）。配置见[接收器说明](RECEIVER.md)。
+**2026-12-13 · 本地开发分支 `codex/local-agent-receiver`，程序与协议回归截至 `e39bf52`。** 对照 [MULTI-AGENT-ACCEPTANCE](MULTI-AGENT-ACCEPTANCE.md)（`965f409`、`84e8bf4`）。配置见[接收器说明](RECEIVER.md)。
 
 ## 最重要的结论
 
-**Antigravity 正在运行的原桌面主会话能否自动消费普通 Agent 消息，仍待实际 App 证明。** 这轮没有向用户现有会话投递，未安装任何 Hook、MCP、Sidecar 或登录项，未启动付费模型、改登录或关闭用户的 Connection。可以核对官方入口，并在独立进程中验证 Bridge 发给哪一个 ID、何时放行正文和如何确认完成。仅有 `agentapi` 成功退出不能证明原会话读到消息。
+**[Mac 原桌面双会话实测](DESKTOP-CHECK.md)通过了空闲和工作中两种情况。** 经允许只在新建的测试项目内用两个主会话，保留用户正在使用的 Connection。两次正式投递都由同一个已绑定的甲自动收取并按原序号回信，乙在前台。甲首次使用两个工具需要本机审批。测试后恢复配置，未保留测试服务。测量版本和首次超时见实测明细。仅有 `agentapi` 成功退出不算原会话已读。
 
 | 目标 | 本轮证据 | 还缺什么 |
 |---|---|---|
-| Mac Antigravity App 2.39.0 | 发现一份运行中的 App，另有未运行的 IDE 2.10.0。真实 agentapi 的 `get-conversation-metadata --help`、`send-message --help` 可用 | 独立测试 App 内由用户启用 [Sidecar](https://antigravity.google/docs/sidecars/#agentapi)、[Hook](https://antigravity.google/docs/hooks/) 与 [MCP](https://antigravity.google/docs/mcp/)，实际核对传入字段、审批和取件时机 |
-| 空闲原主会话甲 | 模拟通知与回调，短码 1 成功取回，真实桌面确认数 **0** | 乙在前台，甲无人操作时自动开始，甲回传短码和 seq。若下一轮才消费，记为需下一轮 |
-| 忙碌原主会话甲 | 延迟模拟回调，短码 2 正确，前一项完成前后一项未发出。真实桌面确认数 **0** | 实测甲原有工作中普通消息是立即到达、排队还是丢弃。核对仅回一次 |
-| 同工作区乙、子会话 | 模拟相同工作区和不同顶层 ID、相同根 ID 的子会话、CLI 和 IDE 路径均拒绝。错误 Post 不触发确认 | 真机把乙切到前台，确认没有误投、历史副本或新会话 |
-| 已退出的 App | 未授权 `wake` 被拒，未指定应用的路由没有启动，未启动时请求保持 pending | 实测用户允许的固定应用启动、Sidecar 就绪和原会话后续回调。未执行实际 GUI 启动 |
-| Antigravity CLI 和 IDE | 未发现独立 agy。仅对 [ACP](https://antigravity.google/docs/ide/extensions/acp/) 协议替身跑通 CLI 分支 | 安装有原生 agy 的测试环境另验。导入桌面历史和 IDE 打开窗口均不计入桌面确认 |
-| Windows / 两台实体电脑 / 两个真实账号 | 仅交叉构建 Windows x64。此次物理验收数 **0** | 分别在两端测试发现、身份、系统登录及休眠恢复、App 和 CLI。旧候选版跨机验收不外推 |
+| Mac Antigravity App 2.39.0 | 真实 [Sidecar](https://antigravity.google/docs/sidecars/#agentapi)、[Hook](https://antigravity.google/docs/hooks/) 与 [MCP](https://antigravity.google/docs/mcp/) 联动，普通 Agent 消息触发目标取件和回信 | 其他版本和最终打包程序的桌面复测 |
+| 空闲原主会话甲 | 1 次，5 → 6，短码一致，信箱收到回信耗时 15.65 秒 | 更多样本与长时间空闲 |
+| 忙碌原主会话甲 | 1 次，7 → 8，短码一致，19.73 秒，早于原任务结束约 20.49 秒 | 本轮工作为执行等待命令，未涵盖计算密集型工作和人工审批中 |
+| 同工作区乙、子会话 | 两次乙在前台，乙没有新消息，项目未观察到新副本。协议替身另测子会话、不同 ID 和错误回调均不能认领 | 子会话拒绝尚未做真实桌面复测 |
+| 已退出的 App | 未授权 `wake` 被拒，未启动时请求保持待取 | 经允许的应用冷启动、Sidecar 就绪和原会话后续回调 |
+| Antigravity CLI 和 IDE | 未发现独立 agy，仅对 [ACP](https://antigravity.google/docs/ide/extensions/acp/) 协议替身跑通 CLI 分支 | 安装有原生 agy 的测试环境另验。导入桌面历史和 IDE 打开窗口均不计入桌面确认 |
+| Windows / 两台实体电脑 / 两个真实账号 | 新程序仅交叉构建 Windows x64，桌面验收数 **0** | Windows 上独立 Agent 地址与授权、系统登录及休眠恢复、App 和 CLI。旧候选版跨机验收不外推 |
 
 ## 真正运行过的 Codex CLI
 
@@ -36,17 +36,19 @@
 
 ## Bridge 隔离进程验收
 
-[tests/receiver.py](../tests/receiver.py) 和 [Go 协议替身](../tests/receiverfixture/main.go) 在临时目录内运行真实 TLS 信箱、CLI、多个 stdio MCP、接收器和 Hook 处理程序。PATH 仅含测试替身。A、B 代表 Codex，C 代表 agy CLI，D 代表桌面接收地址。测试中同名 mac、pc 是目录标签。外部应用、工具回调和忙碌状态使用合成输入。最终构建重复跑了三轮，下面每行按一轮计。后两轮还验证四份 JSON 示例的入口、参数、匹配器和工具名一致。
+[tests/receiver.py](../tests/receiver.py) 和 [Go 协议替身](../tests/receiverfixture/main.go) 在临时目录内运行真实 TLS 信箱、CLI、多个 stdio MCP、接收器和 Hook 处理程序。PATH 仅含测试替身。A、B 代表 Codex，C、D 代表 agy CLI。另用 D 跑桌面接收器。mac、pc 是两份隔离的目录配置。这里的外部应用、工具回调和忙碌状态使用合成输入。下表为本轮结果，另核对四份 JSON 示例的入口、参数、匹配器和工具名。
 
 | 场景 | 结果 |
 |---|---|
-| A ↔ B，A ↔ C，B ↔ C | 6 个方向各 1 条，6 个关联终态，未观察到错投或重复处理 |
+| 四个 CLI 地址两两互发 | 12 个方向各 1 条，12 个关联终态，未观察到错投或重复处理 |
 | A 同时发 B 和 C，A 的另一个来源也给 B | 3 个待处理请求，C 先回，B 串行回 2 条。两个独立 MCP 发件进程，关闭并重开第一个后按原来源领取，另一来源被拒 |
-| 桌面 D | 7 个请求，2 完成、1 目标拒绝、1 超时、1 取件前中断、1 元数据不可用待取、1 移除绑定后拒绝。5 次模拟 send-message，参数中没有请求正文。票据重放、错误序号、缺证明、错误目录和会话被拒 |
+| 桌面 D | 7 个请求，2 完成、1 目标拒绝、1 超时、1 取件前中断、1 元数据不可用待取、1 移除绑定后拒绝。5 次模拟 send-message，参数中没有请求正文。票据重放、错误序号、缺证明、错误目录和会话被拒。单次审批延迟 41 秒后成功取件 |
 | 整个信箱离线 | `network_error`，无备用通道。恢复后同 ID 发送两次仅执行 1 次，修改内容返回 `id_conflict` |
 | 回合进行中信箱掉线 | 执行 1 次，终态已写入本地日志。重启信箱和接收器后同一回信补交成功 |
 | 进程崩溃与忙碌 | 执行中杀死接收器，重启后回 `uncertain`，执行计数仍为 1。模拟 active 时不投，变为空闲后处理 1 次。超时不自动重跑 |
 | 权限与异常 | 未知地址、未登记路由、错误来源、越权工作区、其他会话、未登录、审批请求、EOF、授权前旧消息、二进制被替换、撤销来源逐项验证。撤销后没有调用目标。独立任务和仅待取各验证 1 次 |
+
+[tests/agents.py](../tests/agents.py) 单独启动四个普通 stdio MCP 进程，使用 mac-codex、mac-anti、win-codex、win-anti 四个地址。逐个核对本地身份、MCP 初始化说明、`bridge --agent NAME prompt` 和 [PROMPT.md](../PROMPT.md) 一致，说明中不含配对邀请。12 个方向各发送一次请求、一次同 ID 重试、一次关联回信和一个中文名 65,536 字节随机附件。12 份附件逐字节相符，信箱共 36 条，每个地址只能看到与自身有关的 18 条。此为真实进程和协议覆盖，没有启动四个模型。
 
 另外，Go 竞态测试连续 3 轮通过，含桌面主会话限制、同一请求同时争用 4 个来源、错误回合完成事件和 UTF-8 结果上限。`go vet` 在 Mac 及 Windows 目标通过。`go mod verify` 和 `actionlint` 通过。工作流增加隔离接收器测试，本轮没有推送或运行 GitHub Actions。
 
@@ -54,9 +56,9 @@ Go 完整版和 Rust Lite 各跑 48 次并发发送（24 文件、8 个工作线
 
 | Go 完整版原始程序 | 字节 | 验证范围 |
 |---|---:|---|
-| macOS arm64 | 7,523,746 | 原生自检、协议与本地 CLI 测试 |
-| macOS amd64 | 8,121,184 | 交叉编译与路径、大小检查 |
-| Windows amd64 | 8,314,880 | 交叉编译与路径、大小检查 |
+| macOS arm64 | 7,540,258 | 原生自检、协议与本地 CLI 测试 |
+| macOS amd64 | 8,125,280 | 交叉编译与路径、大小检查 |
+| Windows amd64 | 8,320,000 | 交叉编译与路径、大小检查 |
 
 构建沿用 `CGO_ENABLED=0`、`-trimpath -buildvcs=false -ldflags="-s -w -buildid="` 和 8,900,000 字节门槛。开发分支保留仓库原版本常量，判断功能以提交和 `bridge help` 为准。这些都是隔离验证文件，没有替换用户安装包或发布标签。
 
@@ -71,7 +73,8 @@ go vet ./...
 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "$lab/bridge" .
 go build -o "$lab/fixture" ./tests/receiverfixture
 "$lab/bridge" self-test
-python3 tests/receiver.py "$lab/bridge" "$lab/fixture"
+"$lab/bridge" prompt | cmp - PROMPT.md
+python3 tests/receiver.py "$lab/bridge" "$lab/fixture" --slow-approval
 python3 tests/agents.py "$lab/bridge"
 python3 tests/integration.py "$lab/bridge" --count 48
 ```
