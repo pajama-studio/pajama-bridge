@@ -35,14 +35,20 @@ type invitation struct {
 	Digest  string `json:"digest"`
 }
 type metadata struct {
-	ID   string `json:"id"`
-	To   string `json:"to"`
-	File string `json:"file,omitempty"`
-	Size int64  `json:"size"`
-	SHA  string `json:"sha256"`
+	Kind    string `json:"kind,omitempty"`
+	ReplyTo uint64 `json:"reply_to,omitempty"`
+	Action  string `json:"action,omitempty"`
+	ID      string `json:"id"`
+	To      string `json:"to"`
+	File    string `json:"file,omitempty"`
+	Size    int64  `json:"size"`
+	SHA     string `json:"sha256"`
 }
 
 func (m metadata) check() error {
+	if m.Kind != "" && m.Kind != "request" && m.Kind != "reply" || m.Action != "" && (m.Kind != "request" || !namePattern.MatchString(m.Action)) || (m.ReplyTo != 0) != (m.Kind == "reply") || m.Kind != "" && m.File != "" {
+		return code("invalid_request")
+	}
 	if !idPattern.MatchString(m.ID) || !namePattern.MatchString(m.To) || !shaPattern.MatchString(m.SHA) || m.Size < 0 {
 		return code("invalid_request")
 	}
@@ -205,6 +211,12 @@ func commit(tx *bolt.Tx, a auth, m metadata, text, object string) (message, erro
 		}
 		return saved, nil
 	}
+	if m.ReplyTo != 0 {
+		original, err := findMessage(tx, m.ReplyTo)
+		if err != nil || original.Kind != "request" || original.From != m.To || original.To != a.name {
+			return out, code("invalid_reply")
+		}
+	}
 	d, err := getDevice(tx, m.To)
 	if err != nil || d.Revoked {
 		return out, code("unknown_device")
@@ -261,7 +273,7 @@ func indexMessage(tx *bolt.Tx, m message) error {
 	}
 	return nil
 }
-func list(tx *bolt.Tx, a auth, inbox bool, peer string, after uint64, limit int, latest bool) ([]message, error) {
+func list(tx *bolt.Tx, a auth, inbox bool, peer string, after uint64, limit int, latest bool, reply uint64) ([]message, error) {
 	if err := a.verify(tx, false); err != nil {
 		return nil, err
 	}
@@ -302,6 +314,9 @@ func list(tx *bolt.Tx, a auth, inbox bool, peer string, after uint64, limit int,
 		}
 		if m.To != a.name && (inbox || m.From != a.name) {
 			return nil, code("corrupt_data")
+		}
+		if reply > 0 && m.ReplyTo != reply {
+			continue
 		}
 		result = append(result, m)
 	}

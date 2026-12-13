@@ -31,6 +31,7 @@ const prefix = "/v1/"
 const metaHeader = "Bridge-Meta"
 
 type query struct {
+	ReplyTo uint64 `json:"reply_to,omitempty"`
 	Latest  bool   `json:"latest,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Secret  string `json:"secret,omitempty"`
@@ -221,7 +222,7 @@ func (b *mailbox) poll(ctx context.Context, a auth, op string, q query) (any, er
 		var rows []message
 		err := b.db.View(func(tx *bolt.Tx) error {
 			var err error
-			rows, err = list(tx, a, op != "history", q.Peer, q.After, q.Limit, q.Latest)
+			rows, err = list(tx, a, op != "history", q.Peer, q.After, q.Limit, q.Latest, q.ReplyTo)
 			return err
 		})
 		if err != nil {

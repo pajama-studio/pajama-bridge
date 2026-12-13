@@ -113,7 +113,7 @@ func TestAdversarialInput(t *testing.T) {
 	if c.call("history", query{Limit: 1}, &page) != nil || len(page.Messages) > 0 {
 		t.Fatal("ghost message")
 	}
-	p := payload{metadata{"request", "host", "x.bin", 3, hash([]byte("abc"))}, strings.NewReader("abc")}
+	p := payload{metadata{ID: "request", To: "host", File: "x.bin", Size: 3, SHA: hash([]byte("abc"))}, strings.NewReader("abc")}
 	m, err := c.send(p)
 	if err != nil {
 		t.Fatal(err)

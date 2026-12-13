@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"path/filepath"
 )
 
 func emit(obj any) { json.NewEncoder(os.Stdout).Encode(obj) }
@@ -24,12 +25,26 @@ func main() {
 	}
 }
 func run(args []string) (any, error) {
+	agent := ""
+	if len(args) > 0 && args[0] == "--agent" {
+		if len(args) < 3 || !namePattern.MatchString(args[1]) {
+			return nil, code("invalid_agent")
+		}
+		agent = args[1]
+		args = args[2:]
+	}
+	return runAs(args, agent)
+}
+func runAs(args []string, agent string) (any, error) {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		return map[string]any{"version": version, "commands": []string{
 			"init [--listen 127.0.0.1:47821] [--name mac]", "serve", "whoami", "invite --name win", "pair (stdin)", "devices", "revoke --name win",
 			"send --to NAME --text TEXT|- [--id ID] [--queue]", "send-file --to NAME --path FILE [--id ID] [--queue]",
 			"inbox|history|wait [--after SEQ] [--limit 1..100] [--peer NAME] (wait accepts --timeout 0..120 seconds)",
 			"get --seq SEQ --dir DIRECTORY", "sync", "watch [--sync] [--after SEQ] [--peer NAME] [--timeout SECONDS]", "version", "self-test",
+			"agent-add --name AGENT", "--agent NAME pair|mcp|cursor|ack --seq N",
+			"request --to NAME --text TEXT [--action NAME]", "reply --to NAME --seq N --text TEXT", "result --seq N [--timeout S]",
+			"--agent NAME allow|disallow|worker (see docs/AGENTS.md)",
 		}}, nil
 	}
 	op := args[0]
@@ -38,17 +53,50 @@ func run(args []string) (any, error) {
 	var q query
 	var addr, to, id, body, path, folder string
 	var queue, autoSync bool
+	var action string
+	var consent, once bool
+	var rule grant
+	var params stringsFlag
 	switch op {
 	case "init":
 		flags.StringVar(&addr, "listen", "127.0.0.1:47821", "")
 		flags.StringVar(&q.Name, "name", "mac", "")
-	case "invite", "revoke":
+	case "allow", "disallow":
+		flags.StringVar(&action, "action", "", "")
+		if op == "allow" {
+			flags.StringVar(&rule.From, "from", "", "")
+			flags.StringVar(&rule.Program, "program", "", "")
+			flags.StringVar(&rule.Dir, "cwd", "", "")
+			flags.Var(&params, "arg", "")
+			flags.IntVar(&rule.Timeout, "timeout", 10, "")
+			flags.BoolVar(&consent, "confirm-local-action", false, "")
+		}
+	case "worker":
+		flags.BoolVar(&consent, "enable-actions", false, "")
+		flags.BoolVar(&once, "once", false, "")
+	case "mcp":
+		flags.StringVar(&folder, "files", "", "")
+	case "cursor":
+	case "ack":
+		flags.Uint64Var(&q.Seq, "seq", 0, "")
+	case "result":
+		flags.Uint64Var(&q.ReplyTo, "seq", 0, "")
+		flags.IntVar(&q.Timeout, "timeout", 0, "")
+		flags.Uint64Var(&q.After, "after", 0, "")
+		q.Limit = 50
+	case "invite", "revoke", "agent-add":
 		flags.StringVar(&q.Name, "name", "", "")
-	case "send", "send-file":
+	case "send", "send-file", "request", "reply":
 		flags.StringVar(&to, "to", "", "")
 		flags.StringVar(&id, "id", secret()[:32], "")
 		flags.BoolVar(&queue, "queue", false, "")
-		if op == "send" {
+		if op == "request" {
+			flags.StringVar(&action, "action", "", "")
+		}
+		if op == "reply" {
+			flags.Uint64Var(&q.Seq, "seq", 0, "")
+		}
+		if op != "send-file" {
 			flags.StringVar(&body, "text", "", "")
 		} else {
 			flags.StringVar(&path, "path", "", "")
@@ -87,22 +135,71 @@ func run(args []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if agent != "" {
+		if op == "init" || op == "agent-add" {
+			return nil, code("invalid_command")
+		}
+		dir = agentDir(dir, agent)
+	} else if op == "mcp" || op == "allow" || op == "disallow" || op == "worker" {
+		return nil, code("agent_required")
+	}
 	var v identity
 	switch op {
 	case "init":
 		v, err = initHost(dir, addr, q.Name)
 	case "pair":
-		v, err = pair(dir)
+		v, err = pair(dir, agent, "")
 	default:
 		v, err = loadIdentity(dir)
 	}
 	if err != nil {
 		return nil, err
 	}
+	if agent != "" && v.Name != agent {
+		return nil, code("wrong_agent")
+	}
 	c := newClient(dir, v)
+	defer c.http.CloseIdleConnections()
 	switch op {
 	case "init", "pair", "whoami":
 		return map[string]any{"name": v.Name, "address": v.Address, "host": len(v.Key) > 0}, nil
+	case "agent-add":
+		if !namePattern.MatchString(q.Name) {
+			return nil, code("invalid_name")
+		}
+		home := agentDir(dir, q.Name)
+		if _, e := os.Stat(home); e == nil {
+			return nil, code("already_configured")
+		}
+		invite, err := c.invite(q.Name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = pair(home, q.Name, invite.(map[string]any)["invite"].(string)); err != nil {
+			return nil, err
+		}
+		return map[string]any{"agent": q.Name}, nil
+	case "cursor", "ack":
+		if op == "ack" && q.Seq == 0 {
+			return nil, code("invalid_arguments")
+		}
+		return c.cursor(q.Seq)
+	case "result":
+		if q.ReplyTo == 0 {
+			return nil, code("invalid_arguments")
+		}
+		var result json.RawMessage
+		if err := c.call("wait", q, &result); err != nil {
+			return nil, err
+		}
+		return result, nil
+	case "mcp":
+		return nil, mcp(agent, folder)
+	case "allow", "disallow":
+		rule.Args = params
+		return c.authorize(action, rule, op == "allow", consent)
+	case "worker":
+		return c.worker(once, consent)
 	case "serve":
 		return nil, start(dir, v)
 	case "invite":
@@ -112,11 +209,19 @@ func run(args []string) (any, error) {
 			return nil, code("invalid_arguments")
 		}
 		return c.get(q.Seq, folder)
-	case "send", "send-file":
+	case "send", "send-file", "request", "reply":
 		p, closeFile, err := buildPayload(to, id, body, path, op == "send-file")
 		defer closeFile()
 		if err != nil {
 			return nil, err
+		}
+		if op == "request" || op == "reply" {
+			p.Kind = op
+			p.ReplyTo = q.Seq
+			p.Action = action
+			if err := p.check(); err != nil {
+				return nil, err
+			}
 		}
 		var out any
 		if queue {
@@ -139,4 +244,8 @@ func run(args []string) (any, error) {
 		}
 		return result, nil
 	}
+}
+
+func agentDir(base, agent string) string {
+	return filepath.Join(filepath.Dir(base), "agents", "agent-"+agent, "v1")
 }

@@ -106,14 +106,17 @@ func readInvite() (string, error) {
 	}
 	return strings.TrimSpace(string(data)), nil
 }
-func pair(dir string) (identity, error) {
+func pair(dir, agent, raw string) (identity, error) {
 	return setup(dir, func() (identity, error) {
-		raw, err := readInvite()
+		var err error
+		if raw == "" {
+			raw, err = readInvite()
+		}
 		if err != nil {
 			return identity{}, err
 		}
 		p := strings.Split(raw, "/")
-		if len(p) != 5 || p[0] != "pb1" || !validAddr(p[1]) || !namePattern.MatchString(p[2]) || !shaPattern.MatchString(p[3]) || !shaPattern.MatchString(p[4]) {
+		if len(p) != 5 || agent != "" && p[2] != agent || p[0] != "pb1" || !validAddr(p[1]) || !namePattern.MatchString(p[2]) || !shaPattern.MatchString(p[3]) || !shaPattern.MatchString(p[4]) {
 			return identity{}, code("invalid_invite")
 		}
 		v := identity{Address: p[1], Name: p[2], Pin: p[3], Token: secret()}
