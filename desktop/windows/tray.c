@@ -3,12 +3,13 @@
 #define UNICODE
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
 #include <commdlg.h>
 #include <shellapi.h>
 #include <stdint.h>
 #include <strsafe.h>
 #include <wchar.h>
-#include <windows.h>
 
 enum {
   STATUS = 101,
@@ -119,33 +120,30 @@ static DWORD WINAPI work(void *unused) {
   return 0;
 }
 static HICON makeIcon(BOOL alert) {
-  // White suspension arc over an indigo tile. A filled amber dot survives
-  // at notification-area size, including when Windows suppresses banners.
-  BYTE mask[128] = {0};
-  DWORD pixels[32 * 32] = {0};
-  for (int y = 0; y < 32; y++)
-    for (int x = 0; x < 32; x++) {
-      int dx = x < 8    ? 8 - x
-               : x > 23 ? x - 23
-                        : 0,
-          dy = y < 8    ? 8 - y
-               : y > 23 ? y - 23
-                        : 0;
-      int i = y * 32 + x;
-      if (dx * dx + dy * dy > 63) {
-        mask[i / 8] |= (BYTE)(0x80 >> (i % 8));
-        continue;
-      }
-      int u = x - 16, cy = 16 - u * u / 13;
-      BOOL line =
-          (x >= 4 && x <= 27 && y >= 21 && y <= 23) ||
-          (((x >= 6 && x <= 8) || (x >= 23 && x <= 25)) && y >= 8 && y <= 25) ||
-          (x >= 8 && x <= 23 && y >= cy - 2 && y <= cy);
-      pixels[i] = line ? 0xffffffff : 0xff4549bc;
-      if (alert && (x - 25) * (x - 25) + (y - 6) * (y - 6) <= 32)
-        pixels[i] = 0xffffb832;
+  HICON icon =
+      (HICON)LoadImageW(instance, MAKEINTRESOURCEW(101), IMAGE_ICON, 32, 32, 0);
+  if (!alert || !icon)
+    return icon;
+  ICONINFO info;
+  if (!GetIconInfo(icon, &info))
+    return icon;
+  DWORD pixels[1024];
+  if (info.hbmColor &&
+      GetBitmapBits(info.hbmColor, sizeof(pixels), pixels) == sizeof(pixels)) {
+    for (int y = 0; y < 13; y++)
+      for (int x = 19; x < 32; x++)
+        if ((x - 25) * (x - 25) + (y - 6) * (y - 6) <= 34)
+          pixels[y * 32 + x] = 0xffff7025;
+    SetBitmapBits(info.hbmColor, sizeof(pixels), pixels);
+    HICON updated = CreateIconIndirect(&info);
+    if (updated) {
+      DestroyIcon(icon);
+      icon = updated;
     }
-  return CreateIcon(instance, 32, 32, 1, 32, mask, (BYTE *)pixels);
+  }
+  DeleteObject(info.hbmColor);
+  DeleteObject(info.hbmMask);
+  return icon;
 }
 static BOOL tray(DWORD action, const WCHAR *notice) {
   NOTIFYICONDATAW d = {0};
