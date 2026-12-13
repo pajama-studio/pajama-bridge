@@ -82,6 +82,12 @@ int main(void) {
     waitFor(^BOOL {
       return [p.feedback containsString:@"已投递"];
     });
+    // A post-connect poll can still be reading the empty inbox. Drain it
+    // before blocking the main queue and asking the sender for a new batch.
+    [app poll];
+    waitFor(^BOOL {
+      return !app.polling;
+    });
     puts("READY");
     fflush(stdout);
     char c = getchar();
