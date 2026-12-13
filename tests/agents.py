@@ -1,4 +1,5 @@
 """Two independent JSON-RPC processes, isolated identities and fixed actions."""
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -10,8 +11,8 @@ from integration import Lab
 
 
 class Peer:
-    def __init__(self, name, folder):
-        self.process = lab.process("mac", "--agent", name, "mcp", "--files", folder)
+    def __init__(self, name, folder, actor="mac"):
+        self.process = lab.process(actor, "--agent", name, "mcp", "--files", folder)
         self.seq = 0
         init = self.rpc(
             "initialize",
@@ -21,6 +22,7 @@ class Peer:
                 "clientInfo": {"name": "test", "version": "1"},
             },
         )
+        self.guide = init["result"]["instructions"]
         assert init["result"]["protocolVersion"] == "2025-06-18"
         self.process.stdin.write(
             b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
@@ -53,10 +55,61 @@ class Peer:
         assert self.process.returncode == 0 and not out and not error
 
 
+def all_pairs():
+    # Two isolated filesystem roots and four real stdio processes on one host.
+    agents = {}
+    guide = (Path(__file__).resolve().parents[1] / "PROMPT.md").read_text(
+        encoding="utf-8"
+    )
+    try:
+        for system, actor in [("mac", "mac"), ("win", "pc")]:
+            for kind in ("codex", "anti"):
+                name = system + "-" + kind
+                invite = lab.run("mac", "invite", "--name", name)["invite"]
+                lab.run(actor, "--agent", name, "pair", data=invite.encode())
+                inbox = lab.root / name
+                inbox.mkdir()
+                peer = agents[name] = Peer(name, inbox, actor)
+                assert peer.call("whoami")["name"] == name
+                assert peer.guide.endswith(guide) and ("--agent " + name) in peer.guide
+                out, err = lab.process(actor, "--agent", name, "prompt").communicate(
+                    timeout=8
+                )
+                assert (
+                    not err and out.decode() == peer.guide and invite not in peer.guide
+                )
+        for src, dest in permutations(agents, 2):
+            a, b = agents[src], agents[dest]
+            key = src + "-to-" + dest
+            req = a.call("request", to=dest, id=key, text=key)
+            assert a.call("request", to=dest, id=key, text=key) == req
+            assert b.call("inbox", after=req["seq"] - 1)["messages"] == [req]
+            rep = b.call("reply", to=src, text=key, seq=req["seq"], id="reply-" + key)
+            assert a.call("result", seq=req["seq"])["messages"] == [rep]
+            data = os.urandom(65536)
+            filename = key + "-校验.bin"
+            (lab.root / src / filename).write_bytes(data)
+            row = a.call("send_file", to=dest, file=filename, id="file-" + key)
+            b.call("get", seq=row["seq"])
+            assert (lab.root / dest / filename).read_bytes() == data
+        for name, peer in agents.items():
+            history = peer.call("history", limit=50)["messages"]
+            assert len(history) == 18 and all(
+                name in (r["from"], r["to"]) for r in history
+            )
+    finally:
+        for p in agents.values():
+            p.close()
+    print(
+        "PASS 4 stdio peers / single prompt parity / 12 directed requests, replies and binary files / no duplicate"
+    )
+
+
 def exercise():
     run = lab.run
     run("mac", "init", "--listen", lab.address)
     lab.start()
+    all_pairs()
     for name in ("codex", "anti", "observer"):
         run("mac", "agent-add", "--name", name)
         (lab.root / name).mkdir()

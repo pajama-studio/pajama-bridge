@@ -1,5 +1,6 @@
 """Real Bridge, MCP and processes. Synthetic provider protocols; no credentials."""
 import json
+from itertools import permutations
 import os
 from pathlib import Path
 import re
@@ -11,6 +12,7 @@ from integration import Lab
 
 SESSION = "11111111-1111-4111-8111-111111111111"
 OTHER = "22222222-2222-4222-8222-222222222222"
+DELAY = "--slow-approval" in sys.argv[3:]
 
 
 def rows(path):
@@ -60,7 +62,7 @@ class MCP:
 
 
 def device(name):
-    return "mac" if name == "a" else "pc"
+    return "mac" if name in ("a", "d") else "pc"
 
 
 def run(name, *args, **opts):
@@ -209,7 +211,14 @@ def check_examples():
 
 def desktop_case():
     # A real agentapi is never invoked: the isolated user PATH contains only the fixture.
-    grant("d", "a", "main", "antigravity", desktop=True, timeout=15)
+    unrelated = dict(
+        id="unrelated",
+        name="call_mcp_tool",
+        args={"ServerName": "other", "ToolName": "test"},
+    )
+    assert hook("d", unrelated) == {"decision": "allow"}
+    assert hook("d", unrelated, "PostToolUse") == {}
+    grant("d", "a", "main", "antigravity", desktop=True, timeout=70 if DELAY else 15)
     grant("d", "a", "short", "antigravity", desktop=True, timeout=1)
     run("d", "receiver", "--enable-routes", "--once", "--sidecar")
     peer = MCP("d", "--desktop")
@@ -245,6 +254,8 @@ def desktop_case():
         )
         peer.call("take", ticket=ticket, error="hook_required")
         proof = hook("d", call)["overwrite"]
+        if DELAY and i == 0:
+            time.sleep(41)
         msg = peer.call("take", ticket=ticket, **proof)
         assert msg["seq"] == req["seq"] and msg["text"] == ident
         peer.call("take", ticket=ticket, **proof, error="invalid_ticket")
@@ -319,21 +330,20 @@ def exercise():
     check_examples()
     prepare()
     desktop_case()
-    provider = {"a": "codex", "b": "codex", "c": "antigravity"}
-    for to in "abc":
-        for source in "abc":
-            if source != to:
-                grant(to, source, "from-" + source, provider[to])
-    for a, b in ("ab", "ba", "ac", "ca", "bc", "cb"):
+    # Two isolated profile roots; these are not operating-system or account claims.
+    provider = {"a": "codex", "b": "codex", "c": "antigravity", "d": "antigravity"}
+    for source, to in permutations(provider, 2):
+        grant(to, source, "from-" + source, provider[to])
+    for a, b in permutations(provider, 2):
         ident = a + "-to-" + b
         req = send(a, b, ident)
         once(b)
         res = collect(a, ident)
         assert res["seq"] == req["seq"] and res["to"] == b
         assert res["receipt"]["delivery"] == (
-            "antigravity_cli" if b == "c" else "codex_thread"
+            "antigravity_cli" if provider[b] == "antigravity" else "codex_thread"
         )
-    print("PASS 6/6 directed routes, isolated profiles, CLI fixtures cold-started")
+    print("PASS 12/12 directed routes, isolated profiles, CLI fixtures cold-started")
     bmode = spaces["b"] / "mode"
     calls = spaces["b"] / "received"
     bmode.write_text("slow")

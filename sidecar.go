@@ -205,6 +205,12 @@ func (c *client) desktopHook() (any, error) {
 	if !pre && ev.HookEventName != "PostToolUse" {
 		return empty, nil
 	}
+	// An unrelated lazy MCP call can match the same App hook. An empty
+	// PreToolUse result blocks it on App 2.39. Continue normal review.
+	passthrough := empty
+	if pre {
+		passthrough = map[string]any{"decision": "allow"}
+	}
 	call := ev.ToolCall
 	lazy := call.Name == "call_mcp_tool"
 	name := strings.TrimPrefix(call.Name, "mcp_pajama_bridge_")
@@ -213,7 +219,7 @@ func (c *client) desktopHook() (any, error) {
 	var str string
 	if lazy {
 		if call.Args.ServerName != "pajama_bridge" {
-			return empty, nil
+			return passthrough, nil
 		}
 		name = call.Args.ToolName
 		data := call.Args.Arguments
@@ -224,14 +230,14 @@ func (c *client) desktopHook() (any, error) {
 			if pre {
 				return deny, nil
 			}
-			return empty, nil
+			return passthrough, nil
 		}
 		ticket, _ = args["ticket"].(string)
 	} else if !strings.HasPrefix(call.Name, "mcp_pajama_bridge_") {
-		return empty, nil
+		return passthrough, nil
 	}
 	if name != "bridge_take" && name != "bridge_finish" {
-		return empty, nil
+		return passthrough, nil
 	}
 	var proof string
 	err = c.pickup(func(p *pickup) error {
@@ -253,7 +259,12 @@ func (c *client) desktopHook() (any, error) {
 		proof = secret()
 		p.Proof = proof
 		p.Call = call.ID
-		p.ProofUntil = time.Now().Add(30 * time.Second)
+		// The App asks for local consent after PreToolUse. The one-use
+		// proof must survive that dialog but never outlive its request.
+		p.ProofUntil = time.Now().Add(2 * time.Minute)
+		if p.Deadline.Before(p.ProofUntil) {
+			p.ProofUntil = p.Deadline
+		}
 		return nil
 	})
 	if !pre {

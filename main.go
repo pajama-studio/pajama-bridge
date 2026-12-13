@@ -1,12 +1,23 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"flag"
 	"io"
 	"os"
 	"path/filepath"
 )
+
+//go:embed PROMPT.md
+var agentGuide string
+
+func guideFor(agent string) string {
+	if agent == "" {
+		return agentGuide
+	}
+	return "本机 Bridge 身份为 " + agent + "。CLI 前缀是 `bridge --agent " + agent + "`。\n\n" + agentGuide
+}
 
 func emit(obj any) { json.NewEncoder(os.Stdout).Encode(obj) }
 func main() {
@@ -19,6 +30,10 @@ func main() {
 		fields["error"] = failure(err)
 		emit(fields)
 		os.Exit(1)
+	}
+	if prompt, ok := out.(string); ok {
+		_, _ = io.WriteString(os.Stdout, prompt)
+		return
 	}
 	if out != nil {
 		emit(out)
@@ -38,7 +53,7 @@ func run(args []string) (any, error) {
 func runAs(args []string, agent string) (any, error) {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
 		return map[string]any{"version": version, "commands": []string{
-			"discover [--provider codex|antigravity]", "probe --provider NAME --cli PATH [--desktop]", "--agent NAME route-add|route-show|route-remove|receiver|wake|dispatch|collect (docs/RECEIVER.md)",
+			"[--agent NAME] prompt (plain text)", "discover [--provider codex|antigravity]", "probe --provider NAME --cli PATH [--desktop]", "--agent NAME route-add|route-show|route-remove|receiver|wake|dispatch|collect (docs/RECEIVER.md)",
 			"init [--listen 127.0.0.1:47821] [--name mac]", "serve", "whoami", "invite --name win", "pair (stdin)", "devices", "revoke --name win",
 			"send --to NAME --text TEXT|- [--id ID] [--queue]", "send-file --to NAME --path FILE [--id ID] [--queue]",
 			"inbox|history|wait [--after SEQ] [--limit 1..100] [--peer NAME] (wait accepts --timeout 0..120 seconds)",
@@ -49,6 +64,17 @@ func runAs(args []string, agent string) (any, error) {
 		}}, nil
 	}
 	op := args[0]
+	if op == "prompt" {
+		if len(args) != 1 {
+			return nil, code("invalid_arguments")
+		}
+		if agent != "" {
+			if _, err := runAs([]string{"whoami"}, agent); err != nil {
+				return nil, err
+			}
+		}
+		return guideFor(agent), nil
+	}
 	switch op {
 	case "probe", "wake", "antigravity-hook", "discover", "route-add", "route-show", "route-remove", "receiver", "dispatch", "collect":
 		return routeCommand(agent, args)
