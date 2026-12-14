@@ -1,6 +1,8 @@
 fn main() {
+    println!("cargo:rerun-if-changed=../desktop/history.h");
     println!("cargo:rerun-if-changed=../desktop/windows/tray.c");
     println!("cargo:rerun-if-changed=../desktop/windows/panel.h");
+    println!("cargo:rerun-if-changed=../desktop/windows/history.h");
     if std::env::var_os("CARGO_FEATURE_TRAY").is_some() {
         let mut cc = cc::Build::new();
         cc.file("../desktop/windows/tray.c");

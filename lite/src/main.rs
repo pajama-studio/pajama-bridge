@@ -153,7 +153,7 @@ fn run() -> R<Value> {
     let flags = match op {
         "" | "help" | "--help" => {
             return Ok(
-                json!({"version":VERSION,"client":"lite","commands":["pair (stdin)","whoami","devices","send --to NAME --text TEXT|- [--id ID] [--queue]","send-file --to NAME --path FILE [--id ID] [--queue]","get --seq N --dir DIR","inbox|history|wait|watch [--after N] [--limit N] [--peer NAME]","watch [--sync]","sync","self-test"]}),
+                json!({"version":VERSION,"client":"lite","commands":["pair (stdin)","whoami","devices","send --to NAME --text TEXT|- [--id ID] [--queue]","send-file --to NAME --path FILE [--id ID] [--queue]","get --seq N --dir DIR","inbox|history|wait|watch [--after N] [--limit N] [--peer NAME]","history --before SEQ [--limit N]","watch [--sync]","sync","self-test"]}),
             );
         }
         "version" | "--version" => return Ok(json!({"version":VERSION,"client":"lite"})),
@@ -161,7 +161,8 @@ fn run() -> R<Value> {
         "pair" | "whoami" | "devices" | "sync" => "",
         "send" => "to text id queue",
         "send-file" => "to path id queue",
-        "inbox" | "history" => "after limit peer",
+        "inbox" => "after limit peer",
+        "history" => "after before limit peer",
         "wait" => "after limit peer timeout",
         "watch" => "after limit peer timeout sync",
         "get" => "seq dir",
@@ -201,7 +202,7 @@ fn run() -> R<Value> {
             if op == "watch" && timeout == 0 {
                 return Err("invalid_query");
             }
-            let q = json!({"after":args.num("after",0)?,"limit":args.num("limit",50)?,"peer":args.get("peer"),"timeout":timeout});
+            let q = json!({"before":args.num("before",0)?,"after":args.num("after",0)?,"limit":args.num("limit",50)?,"peer":args.get("peer"),"timeout":timeout});
             if op == "watch" {
                 watch(&v, &dir, q, args.has("sync"))
             } else {

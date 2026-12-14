@@ -10,6 +10,13 @@
 #include <stdint.h>
 #include <strsafe.h>
 #include <wchar.h>
+#include "../history.h"
+
+typedef struct {
+  uint64_t seq;
+  WCHAR *text;
+  BOOL attachment;
+} Row;
 
 enum {
   STATUS = 101,
@@ -36,6 +43,7 @@ enum {
 #define ITEM_LENGTH 300
 #define N 65536
 static HWND window;
+static Row noticeRow;
 static HINSTANCE instance;
 static HICON normalIcon, unreadIcon, panelIcon;
 static HFONT font;
@@ -52,12 +60,11 @@ static struct {
 static struct {
   WCHAR status[ITEM_LENGTH], error[ITEM_LENGTH], notice[ITEM_LENGTH],
       info[ITEM_LENGTH], folder[32768];
-  WCHAR peers[64][40], *rows[50], devices[2048];
-  BOOL attachment[50];
-  int rowCount, peersN, paired, muted, unread, clear, hasHistory;
-  uint64_t ids[50], noticeID;
+  WCHAR peers[64][40], devices[2048];
+  Row rows[HistoryBatch];
+  int rowCount, peersN, paired, muted, unread, clear, hasHistory, load;
+  uint64_t noticeID;
 } result;
-static uint64_t ids[50];
 extern void bridge_job(int, const WCHAR *, size_t, const WCHAR *, size_t,
                        uint64_t);
 #define ctrl(id) GetDlgItem(window, id)
@@ -76,14 +83,17 @@ void tray_item(int tag, const WCHAR *value, uint64_t n) {
     }
     break;
   case 3:
-    if (result.rowCount < 50) {
-      result.ids[result.rowCount] = n;
-      result.rows[result.rowCount++] = _wcsdup(value);
+    if (result.rowCount < HistoryBatch) {
+      Row *row = &result.rows[result.rowCount++];
+      row->seq = n;
+      row->text = _wcsdup(value);
+      if (!row->text)
+        cp(result.error, L"内存不足，未载入消息");
     }
     break;
   case 4:
-    if (result.rowCount < 50)
-      result.attachment[result.rowCount] = TRUE;
+    if (result.rowCount < HistoryBatch)
+      result.rows[result.rowCount].attachment = TRUE;
     break;
   case 5:
     result.noticeID = n;
@@ -208,6 +218,10 @@ static void schedule(int op, const WCHAR *path) {
   }
   if (op == 5)
     task.seq = focusSeq;
+  if (op == HistoryOlder || op == HistoryNewer) {
+    result.load = op;
+    task.seq = rows[op == HistoryOlder ? historyRange.count - 1 : 0].seq;
+  }
   if (op == 2 || op == 3 || op == 4 || op == 5 || op == 8)
     statusText(L"处理中…");
   worker = CreateThread(NULL, 0, work, NULL, 0, NULL);
@@ -248,10 +262,20 @@ static void finish(void) {
   CloseHandle(worker);
   worker = NULL;
   if (closing) {
+    discardBatch();
     DestroyWindow(window);
     return;
   }
+  if (result.load) {
+    if (result.error[0])
+      statusText(result.error);
+    else if (mergeBatch())
+      fillHistory(ctrl(HISTORY));
+    discardBatch();
+    return;
+  }
   BOOL prevPaired = paired;
+  int prevUnread = unread;
   BOOL prevOnline = online;
   paired = result.paired;
   muted = result.muted;
@@ -264,6 +288,7 @@ static void finish(void) {
   if (result.clear) {
     text(COMPOSE, L"");
     draft[0] = 0;
+    jumpToLatest();
     page = 1;
   }
   if (result.error[0]) {
@@ -276,24 +301,28 @@ static void finish(void) {
     if (!prevOnline && online && !result.info[0])
       statusText(L"");
   }
-  if (result.hasHistory) {
+  BOOL changed = FALSE;
+  if (result.hasHistory && !result.error[0]) {
     cp(memberList, result.devices);
-    for (int i = 0; i < count; i++)
-      free(rows[i]);
-    count = result.rowCount;
-    for (int i = 0; i < count; i++) {
-      rows[i] = result.rows[i];
-      ids[i] = result.ids[i];
-      attachment[i] = result.attachment[i];
+    if (result.noticeID) {
+      free(noticeRow.text);
+      noticeRow = (Row){0};
+      for (int i = 0; i < result.rowCount; i++)
+        if (result.rows[i].seq == result.noticeID) {
+          noticeRow = result.rows[i];
+          noticeRow.text = _wcsdup(noticeRow.text);
+        }
     }
+    changed = mergeBatch();
     peerCount = result.peersN;
     memcpy(peers, result.peers, sizeof(peers));
   }
+  discardBatch();
   if (result.noticeID)
     noticeSeq = result.noticeID;
   if (result.noticeID)
     statusText(L"有新消息，点击通知或打开收件箱查看");
-  if ((page == 1 && result.hasHistory) || prevPaired != paired ||
+  if ((page == 1 && (changed || prevUnread != unread)) || prevPaired != paired ||
       result.clear || page == 4 || prevOnline != online) {
     if (IsWindowVisible(window))
       rebuild();
@@ -307,8 +336,11 @@ static void reveal(void) {
   ShowWindow(window, SW_RESTORE);
   ShowWindow(window, SW_SHOW);
   SetForegroundWindow(window);
-  if (!paused && paired)
-    markRead = TRUE;
+  if (!paused && paired) {
+    refresh = TRUE;
+    if (page == 6)
+      markRead = TRUE;
+  }
   rebuild();
 }
 static void menu(void) {
@@ -327,17 +359,18 @@ static void menu(void) {
   DestroyMenu(m);
 }
 static void action(int id) {
-  if (id >= 200 && id < 204) {
-    chooseRow(count - 1 - offset - (id - 200));
-    markRead = TRUE;
-    rebuild();
+  if (id == HISTORY) {
+    int row = (int)SendMessageW(ctrl(HISTORY), LB_GETCURSEL, 0, 0);
+    if (row >= 0 && row < historyRange.count) {
+      chooseRow(rows[row]);
+      markRead = TRUE;
+      rebuild();
+    }
     return;
   }
-  if (id == 123 || id == 124) {
-    offset += id == 123 ? -4 : 4;
-    if (offset < 0)
-      offset = 0;
-    rebuild();
+  if (id == 123) {
+    jumpToLatest();
+    refresh = TRUE;
     return;
   }
   if (id == 140 && selected) {
@@ -447,8 +480,17 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     EndPaint(h, &paint);
     return 0;
   }
+  case WM_CTLCOLORLISTBOX:
+    if ((HWND)lp == ctrl(HISTORY)) {
+      SetDCBrushColor((HDC)wp, historyBackground());
+      return (LRESULT)GetStockObject(DC_BRUSH);
+    }
+    break;
   case WM_DRAWITEM:
-    ownerButton((DRAWITEMSTRUCT *)lp);
+    if (wp == HISTORY)
+      drawHistory((DRAWITEMSTRUCT *)lp);
+    else
+      ownerButton((DRAWITEMSTRUCT *)lp);
     return TRUE;
   case WM_CTLCOLOREDIT:
   case WM_CTLCOLORSTATIC:
@@ -459,9 +501,12 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (lp == NIN_BALLOONUSERCLICK) {
       statusText(L"");
       page = 1;
-      for (int i = 0; i < count; i++)
-        if (ids[i] == noticeSeq)
-          chooseRow(i);
+      if (noticeRow.seq == noticeSeq && noticeRow.text)
+        chooseRow(noticeRow);
+      else
+        for (int i = 0; i < historyRange.count; i++)
+          if (rows[i].seq == noticeSeq)
+            chooseRow(rows[i]);
     }
 
     if (lp == WM_LBUTTONUP || lp == NIN_BALLOONUSERCLICK)
@@ -481,6 +526,11 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         markRead = FALSE;
         refresh = FALSE;
         schedule(7, NULL);
+      } else if (historyPending && ctrl(HISTORY)) {
+        historyPending = FALSE;
+        int load = historyEdge(historyRange, historyTop);
+        if (load)
+          schedule(load, NULL);
       } else if (refresh || (msg == WM_TIMER && ++ticks >= (listener ? 200u : 40u))) {
         if (listener && ticks >= 200u)
           bridge_listening(0);
@@ -562,6 +612,8 @@ void tray_main(void) {
   schedule(1, NULL);
   MSG m;
   while (GetMessageW(&m, NULL, 0, 0) > 0) {
+    if (m.message == WM_MOUSEWHEEL && ctrl(HISTORY))
+      m.hwnd = ctrl(HISTORY);
     if (!IsDialogMessageW(window, &m)) {
       TranslateMessage(&m);
       DispatchMessageW(&m);
@@ -570,9 +622,10 @@ void tray_main(void) {
   for (int i = 0; i < 4; i++)
     DeleteObject(fonts[i]);
   DeleteObject(editBrush);
+  free(noticeRow.text);
   free(selected);
-  for (int i = 0; i < count; i++)
-    free(rows[i]);
+  for (int i = 0; i < historyRange.count; i++)
+    free(rows[i].text);
   if (panelIcon)
     DestroyIcon(panelIcon);
   DestroyIcon(normalIcon);

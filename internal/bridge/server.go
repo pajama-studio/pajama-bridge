@@ -35,6 +35,7 @@ type query struct {
 	Name    string `json:"name,omitempty"`
 	Secret  string `json:"secret,omitempty"`
 	Peer    string `json:"peer,omitempty"`
+	Before  uint64 `json:"before,omitempty"`
 	After   uint64 `json:"after,omitempty"`
 	Limit   int    `json:"limit,omitempty"`
 	Timeout int    `json:"timeout,omitempty"`
@@ -207,6 +208,9 @@ func (b *mailbox) handle(w http.ResponseWriter, r *http.Request) (any, error) {
 	return out, err
 }
 func (b *mailbox) poll(ctx context.Context, a auth, op string, q query) (any, error) {
+	if q.Before != 0 && op != "history" {
+		return nil, code("invalid_query")
+	}
 	if q.Limit < 1 || q.Limit > 100 || q.Timeout < 0 || q.Timeout > 120 || q.Peer != "" && !namePattern.MatchString(q.Peer) {
 		return nil, code("invalid_query")
 	}
@@ -234,7 +238,7 @@ func (b *mailbox) poll(ctx context.Context, a auth, op string, q query) (any, er
 		var rows []message
 		err := b.db.View(func(tx *bolt.Tx) error {
 			var err error
-			rows, err = list(tx, a, op != "history", q.Peer, q.After, q.Limit, q.Latest, q.ReplyTo)
+			rows, err = list(tx, a, op != "history", q)
 			return err
 		})
 		if err != nil {
@@ -245,7 +249,13 @@ func (b *mailbox) poll(ctx context.Context, a auth, op string, q query) (any, er
 			if len(rows) > 0 {
 				next = rows[len(rows)-1].Seq
 			}
-			return map[string]any{"messages": rows, "next": next}, nil
+			page := map[string]any{"messages": rows, "next": next}
+			if q.Before != 0 {
+				// Old hosts ignore unknown query fields. Echo the cursor so
+				// clients can reject an unrelated page instead of looping.
+				page["before"] = q.Before
+			}
+			return page, nil
 		}
 		select {
 		case <-signal:

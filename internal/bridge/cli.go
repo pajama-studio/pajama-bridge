@@ -75,6 +75,7 @@ func (cmd command) run(args []string) (any, error) {
 			"[--home ABSOLUTE_DIRECTORY] [--agent NAME] COMMAND", "[--agent NAME] prompt (plain text)", "discover [--provider codex|antigravity]", "probe --provider NAME --cli PATH [--desktop]", "--agent NAME route-add|route-show|route-remove|receiver|wake|dispatch|collect (docs/RECEIVER.md)",
 			"init [--listen 127.0.0.1:47821] [--name mac]", "serve", "whoami", "invite --name win", "pair (stdin)", "devices", "revoke --name win",
 			"send --to NAME --text TEXT|- [--id ID] [--queue]", "send-file --to NAME --path FILE [--id ID] [--queue]",
+			"history --before SEQ [--limit 1..100] (previous page, ascending)",
 			"inbox|history|wait [--after SEQ] [--limit 1..100] [--peer NAME] (wait accepts --timeout 0..120 seconds)",
 			"get --seq SEQ --dir DIRECTORY", "sync", "watch [--sync] [--after SEQ] [--peer NAME] [--timeout SECONDS]", "version", "self-test",
 			"agent-add --name AGENT", "--agent NAME pair|mcp|cursor|ack --seq N",
@@ -158,6 +159,9 @@ func (cmd command) run(args []string) (any, error) {
 		if op == "watch" {
 			flags.BoolVar(&autoSync, "sync", false, "")
 			flags.IntVar(&q.Timeout, "timeout", 10, "")
+		}
+		if op == "history" {
+			flags.Uint64Var(&q.Before, "before", 0, "")
 		}
 		if op == "history" || op == "inbox" {
 			flags.BoolVar(&q.Latest, "latest", false, "")
@@ -301,6 +305,12 @@ func (cmd command) run(args []string) (any, error) {
 		var result json.RawMessage
 		if err := c.call(op, q, &result); err != nil {
 			return nil, err
+		}
+		if q.Before != 0 {
+			var page query
+			if json.Unmarshal(result, &page) != nil || page.Before != q.Before {
+				return nil, code("upgrade_host")
+			}
 		}
 		return result, nil
 	}

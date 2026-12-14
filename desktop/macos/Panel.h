@@ -1,5 +1,5 @@
 // The native layer maps nodes emitted by Rust to AppKit's accessible controls.
-extern void pb_draw(int, int, int, int, int, int,
+extern void pb_draw(int, int, int, int, int,
                     void (*)(int, int, int, int, int, int, unsigned, unsigned,
                              const unichar *));
 extern int pb_route(int, int);
@@ -34,13 +34,15 @@ static NSColor *tone(unsigned c) {
   [super drawRect:dirtyRect];
 }
 @end
+@class BridgeHistory;
 @interface Panel : NSObject
 @property(strong) NSWindow *window;
 @property(strong) NSMutableDictionary<NSNumber *, NSView *> *fields;
-@property(copy) NSArray *rows, *peers, *addresses;
+@property(copy) NSArray *peers, *addresses;
+@property(strong) BridgeHistory *history;
 @property(copy) NSString *feedback, *status, *members, *invite, *replyTo;
 @property(strong) NSDictionary *selected;
-@property int page, offset;
+@property int page, unread;
 @property(copy) void (^action)(int);
 - (void)draw:(int)flags unread:(int)unread;
 @end
@@ -58,6 +60,7 @@ static NSString *heading(NSDictionary *m) {
 static NSString *content(NSDictionary *m) {
   return m[@"file"]?[NSString stringWithFormat:@"文件   %@     (%@ B)",m[@"file"],m[@"size"]]:m[@"text"]?:@"";
 }
+#include "History.h"
 static __weak Panel *current;
 static void emitNode(int idx, int kind, int x, int y, int w, int h, unsigned fg,
                      unsigned bg, const unichar *raw) {
@@ -158,6 +161,17 @@ static void emitNode(int idx, int kind, int x, int y, int w, int h, unsigned fg,
     view = s;
     break;
   }
+  case 10: {
+    BridgeHistory *list = p.history;
+    list.frame = rect;
+    if (![list.ink isEqual:tone(fg)] || ![list.surface isEqual:tone(bg)]) {
+      list.ink = tone(fg);
+      list.surface = tone(bg);
+      [list.table reloadData];
+    }
+    view = list;
+    break;
+  }
   default: {
     BridgeButton *b = [[BridgeButton alloc] initWithFrame:rect];
     b.bordered = NO;
@@ -167,47 +181,15 @@ static void emitNode(int idx, int kind, int x, int y, int w, int h, unsigned fg,
     b.action = @selector(pressed:);
     b.tag = idx;
     b.focusRingType = NSFocusRingTypeExterior;
-    if (kind == 10) {
-      NSDictionary *m = p.rows[p.offset + idx - 200];
-      NSString *text = [content(m) stringByReplacingOccurrencesOfString:@"\n"
-                                                             withString:@" "];
-      NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
-      style.alignment = NSTextAlignmentLeft;
-      style.headIndent = 15;
-      style.firstLineHeadIndent = 15;
-      style.paragraphSpacing = 3;
-      style.lineBreakMode = NSLineBreakByTruncatingTail;
-      NSMutableAttributedString *title = [[NSMutableAttributedString alloc]
-          initWithString:[heading(m) stringByAppendingString:@"\n"]
-              attributes:@{
-                NSParagraphStyleAttributeName : style,
-                NSForegroundColorAttributeName : NSColor.secondaryLabelColor,
-                NSFontAttributeName :
-                    [NSFont systemFontOfSize:12 weight:NSFontWeightMedium]
-              }];
-      [title appendAttributedString:[[NSAttributedString alloc]
-                                        initWithString:text
-                                            attributes:@{
-                                              NSParagraphStyleAttributeName :
-                                                  style,
-                                              NSForegroundColorAttributeName :
-                                                  tone(fg),
-                                              NSFontAttributeName : font
-                                            }]];
-      b.cell.wraps = YES;
-      b.alignment = NSTextAlignmentLeft;
-      b.attributedTitle = title;
-    } else {
-      b.attributedTitle = [[NSAttributedString alloc]
-          initWithString:label
-              attributes:@{
-                NSForegroundColorAttributeName : tone(fg),
-                NSFontAttributeName :
-                    [NSFont systemFontOfSize:14
-                                      weight:kind == 4 ? NSFontWeightSemibold
-                                                       : NSFontWeightMedium]
-              }];
-    }
+    b.attributedTitle = [[NSAttributedString alloc]
+        initWithString:label
+            attributes:@{
+              NSForegroundColorAttributeName : tone(fg),
+              NSFontAttributeName :
+                  [NSFont systemFontOfSize:14
+                                    weight:kind == 4 ? NSFontWeightSemibold
+                                                     : NSFontWeightMedium]
+            }];
     view = b;
   }
   }
@@ -220,6 +202,17 @@ static void emitNode(int idx, int kind, int x, int y, int w, int h, unsigned fg,
 - (instancetype)init {
   if ((self = [super init])) {
     _page = 1;
+    _history = [BridgeHistory new];
+    __weak Panel *weak = self;
+    _history.open = ^(NSDictionary *row) {
+      weak.selected = row;
+      if (weak.action)
+        weak.action(105);
+    };
+    _history.load = ^(int load) {
+      if (weak.action)
+        weak.action(load);
+    };
     _window =
         [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 600, 544)
                                     styleMask:NSWindowStyleMaskTitled |
@@ -249,11 +242,10 @@ static void emitNode(int idx, int kind, int x, int y, int w, int h, unsigned fg,
       [[self.window.effectiveAppearance bestMatchFromAppearancesWithNames:@[
         NSAppearanceNameAqua, NSAppearanceNameDarkAqua
       ]] isEqualToString:NSAppearanceNameDarkAqua];
-  if (self.offset >= self.rows.count)
-    self.offset = 0;
+  self.unread = unread;
   current = self;
-  pb_draw(flags | 4 | (dark ? 32 : 0), self.page, unread, (int)self.rows.count,
-          self.offset, self.selected[@"file"] != nil, emitNode);
+  pb_draw(flags | 4 | (dark ? 32 : 0), self.page, unread, (int)self.history.rows.count,
+          self.selected[@"file"] != nil, emitNode);
   current = nil;
   if (draft)
     [(NSTextView *)self.fields[@106] setString:draft];
@@ -262,7 +254,8 @@ static void emitNode(int idx, int kind, int x, int y, int w, int h, unsigned fg,
   if (recipient)
     [(NSPopUpButton *)self.fields[@104] selectItemWithTitle:recipient];
   [self.window recalculateKeyViewLoop];
-  NSView *first = self.fields[@102] ?: self.fields[@134] ?: self.fields[@106];
+  NSView *first = self.fields[@102] ?: self.fields[@134] ?: self.fields[@106] ?:
+      (self.fields[@105] ? self.history.table : nil);
   if (first)
     [self.window makeFirstResponder:first];
 }

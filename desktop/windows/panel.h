@@ -1,13 +1,12 @@
 // Native adapter for desktop/panel.rs. Text edits remain real Windows
 // controls, with keyboard traversal and OS IME handling.
-extern void pb_draw(int, int, int, int, int, int,
+extern void pb_draw(int, int, int, int, int,
                     void (*)(int, int, int, int, int, int, unsigned, unsigned,
                              const WCHAR *));
 extern int pb_route(int, int);
-static int dpi, page = 1, offset, count, peerCount;
-static BOOL attachment[50], selectedAttachment;
-static BOOL dark, online;
-static WCHAR *rows[50], *selected;
+static int dpi, page = 1, peerCount;
+static BOOL selectedAttachment, dark, online;
+static WCHAR *selected;
 static WCHAR peers[64][40], feedback[ITEM_LENGTH], connection[ITEM_LENGTH],
     memberList[2048], draft[N], draftTo[64];
 static uint64_t focusSeq, noticeSeq;
@@ -82,28 +81,14 @@ static void ownerButton(DRAWITEMSTRUCT *d) {
   DeleteObject(brush);
   roundBox(d->hDC, r, d->itemState & ODS_SELECTED ? RGB(142, 88, 219) : m->bg,
            20);
-  if (m->kind == 10) {
-    WCHAR preview[560];
-    cp(preview, m->label);
-    WCHAR *body = wcschr(preview, L'\n');
-    if (body)
-      *body++ = 0;
-    r.left += px(16);
-    r.right -= px(16);
-    r.bottom = px(27);
-    drawLabel(d->hDC, r, preview, dark ? RGB(211, 182, 255) : RGB(111, 61, 180),
-              3, DT_LEFT);
-    r.top = px(24);
-    r.bottom = px(52);
-    drawLabel(d->hDC, r, body ? body : L"", m->fg, 0, DT_LEFT);
-  } else
-    drawLabel(d->hDC, r, m->label, m->fg, 3, DT_CENTER);
+  drawLabel(d->hDC, r, m->label, m->fg, 3, DT_CENTER);
   if (d->itemState & ODS_FOCUS) {
     RECT f = d->rcItem;
     InflateRect(&f, -4, -4);
     DrawFocusRect(d->hDC, &f);
   }
 }
+#include "history.h"
 static void node(int id, int kind, int x, int y, int w, int h, unsigned fg,
                  unsigned bg, const WCHAR *label) {
   Node *m = &nodes[nodeCount++];
@@ -116,8 +101,6 @@ static void node(int id, int kind, int x, int y, int w, int h, unsigned fg,
     label = connection;
   if (id == DEVICES)
     label = memberList;
-  if (id >= 200 && id < 204 && offset + id - 200 < count)
-    label = rows[count - 1 - (offset + id - 200)];
   if (id == 138 && selected)
     label = selected;
   if (id == 139 && selected) {
@@ -134,6 +117,10 @@ static void node(int id, int kind, int x, int y, int w, int h, unsigned fg,
   }
   if (kind == 0 || kind == 5 || kind == 1 || kind == 2 || kind == 12)
     return;
+  if (kind == 10) {
+    createHistory(m);
+    return;
+  }
   DWORD style = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
   LPCWSTR cls = L"BUTTON";
   if (kind == 6 || kind == 8 || kind == 9) {
@@ -166,13 +153,11 @@ static void node(int id, int kind, int x, int y, int w, int h, unsigned fg,
     SendMessageW(c, CB_SETCURSEL, sel, 0);
   }
 }
-static void chooseRow(int index) {
-  if (index < 0 || index >= count)
-    return;
+static void chooseRow(Row row) {
   free(selected);
-  selected = _wcsdup(rows[index]);
-  focusSeq = ids[index];
-  selectedAttachment = attachment[index];
+  selected = _wcsdup(row.text);
+  focusSeq = row.seq;
+  selectedAttachment = row.attachment;
   page = 6;
 }
 static void rebuild(void) {
@@ -185,17 +170,15 @@ static void rebuild(void) {
     if (nodes[i].h)
       DestroyWindow(nodes[i].h);
   nodeCount = 0;
-  if (offset >= count)
-    offset = 0;
   int flags = (paired ? 1 : 0) | (paused ? 2 : 0) | (muted ? 16 : 0) |
               (dark ? 32 : 0) | (online ? 64 : 0);
-  pb_draw(flags, page, unread, count, offset, selectedAttachment, node);
+  pb_draw(flags, page, unread, historyRange.count, selectedAttachment, node);
   RedrawWindow(window, NULL, NULL,
                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
   if (GetForegroundWindow() == window)
     SetFocus(ctrl(!paired     ? INVITE
                   : page == 3 ? COMPOSE
-                  : page == 1 ? 121
+                  : page == 1 ? (ctrl(HISTORY) ? HISTORY : 121)
                               : 120));
 }
 static void setTheme(void) {

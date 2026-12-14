@@ -76,7 +76,16 @@ with tempfile.TemporaryDirectory(prefix="ui-test-") as tmp:
         assert p.stdout.readline().strip() == b"PAUSED"
         assert (root / "files" / source.name).read_bytes() == source.read_bytes()
         lab.run("mac", "send", "--to", "win", "--text", "已恢复连接")
-        stdout, _ = p.communicate(b"2", timeout=15)
+        p.stdin.write(b"2")
+        p.stdin.flush()
+        assert p.stdout.readline().strip() == b"HISTORY"
+        for i in range(174):
+            lab.run("mac", "send", "--to", "win", "--text", f"历史消息 · 第 {i+1} 条")
+        p.stdin.write(b"3")
+        p.stdin.flush()
+        assert p.stdout.readline().strip() == b"SCROLLED"
+        lab.run("mac", "send", "--to", "win", "--text", "阅读期间的新消息")
+        stdout, _ = p.communicate(b"4", timeout=30)
         assert p.returncode == 0
         print(stdout.decode().strip())
     finally:

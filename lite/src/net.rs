@@ -266,7 +266,11 @@ pub fn request(v: &Value, op: &str, meta: &str, size: u64, mut src: impl Read) -
 pub fn call(v: &Value, op: &str, q: &Value) -> R<Value> {
     let data = q.to_string();
     let response = request(v, op, "", data.len() as u64, data.as_bytes())?;
-    read_json(response.body, response.size)
+    let page = read_json(response.body, response.size)?;
+    if q["before"].as_u64().unwrap_or(0) > 0 && page["before"] != q["before"] {
+        return Err("upgrade_host");
+    }
+    Ok(page)
 }
 pub fn send(v: &Value, m: &Value, mut source: impl Read + Seek) -> R<Value> {
     let header = encode(m);

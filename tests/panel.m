@@ -102,7 +102,7 @@ int main(void) {
     fflush(stdout);
     [app reloadPanel];
     waitFor(^BOOL {
-      return p.rows.count >= 4;
+      return p.history.rows.count >= 4;
     });
     assert(banners == 1 && [app.prefs[@"unread"] intValue] == 3);
     [app paint];
@@ -146,7 +146,79 @@ int main(void) {
       return !app.polling;
     });
     assert(banners == 1 && [app.prefs[@"unread"] intValue] == 1);
+    app.observeInbox = NO;
     [app stopListening];
+    press(p, 120);
+    puts("HISTORY");
+    fflush(stdout);
+    assert(getchar() == '3');
+    while ([app.prefs[@"after"] intValue] < 179) {
+      [app poll];
+      waitFor(^BOOL {
+        return !app.polling;
+      });
+    }
+    BridgeHistory *h = p.history;
+    [app reloadPanel];
+    waitFor(^BOOL {
+      return h.rows.count == 50;
+    });
+    assert([h.rows.firstObject[@"seq"] intValue] == 179);
+    assert([app.prefs[@"unread"] intValue] == 175);
+    p.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    [app paint];
+    // Deliver a precise scroll event directly to our private AppKit view.
+    CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -80);
+    [h scrollWheel:[NSEvent eventWithCGEvent:wheel]];
+    CFRelease(wheel);
+    waitFor(^BOOL {
+      return h.contentView.bounds.origin.y > 0;
+    });
+    [h.table scrollPoint:NSMakePoint(0, 42 * rowPitch + 13)];
+    waitFor(^BOOL {
+      return h.rows.count == 100;
+    });
+    assert(h.contentView.bounds.origin.y == 42 * rowPitch + 13);
+    capture(p, @"scroll.png");
+    [h.table scrollPoint:NSMakePoint(0, 90 * rowPitch)];
+    waitFor(^BOOL {
+      return h.rows.count == 150;
+    });
+    [h.table scrollPoint:NSMakePoint(0, 140 * rowPitch + 9)];
+    waitFor(^BOOL {
+      return [h.rows.lastObject[@"seq"] intValue] == 1;
+    });
+    assert(h.rows.count == 150 && !h.range.older && h.range.newer);
+    assert(h.contentView.bounds.origin.y == 111 * rowPitch + 9);
+    for (int i = 0; i < 150; i++)
+      assert([h.rows[i][@"seq"] intValue] == 150 - i);
+    [h.table scrollPoint:NSMakePoint(0, 6 * rowPitch)];
+    waitFor(^BOOL {
+      return [h.rows.firstObject[@"seq"] intValue] == 179;
+    });
+    assert(h.topRow == 35 && [h.rows[h.topRow][@"seq"] intValue] == 144);
+    puts("SCROLLED");
+    fflush(stdout);
+    assert(getchar() == '4');
+    assert([app.prefs[@"unread"] intValue] == 175);
+    [app poll];
+    [app reloadPanel];
+    waitFor(^BOOL {
+      return h.range.newer;
+    });
+    assert(h.topRow == 35 && [app.prefs[@"unread"] intValue] == 176);
+    [h.table selectRowIndexes:[NSIndexSet indexSetWithIndex:36] byExtendingSelection:NO];
+    [h.table sendAction:h.table.action to:h.table.target];
+    assert(p.page == 6 && [p.selected[@"seq"] intValue] == 143);
+    press(p, 120);
+    assert(h.topRow == 35);
+    capture(p, @"scroll-return.png");
+    press(p, 123);
+    waitFor(^BOOL {
+      return [h.rows.firstObject[@"seq"] intValue] == 180;
+    });
+    assert(h.topRow == 0 && h.rows.count == 50);
+    puts("PASS 180 messages, reverse paging, eviction, unread and selection anchors, jump to latest");
     puts("PASS push wakeup, native controls, loopback join/send/get, grouped notification "
          "handoff, cursor reload, detail routing, mute and offline gap");
     return 0;

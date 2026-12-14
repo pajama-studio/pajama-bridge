@@ -40,15 +40,7 @@ impl Theme {
 // The callback consumes a UTF-16 label immediately. No string crosses the
 // language boundary with ownership attached.
 #[unsafe(no_mangle)]
-pub extern "C" fn pb_draw(
-    flags: i32,
-    page: i32,
-    unread: i32,
-    count: i32,
-    offset: i32,
-    file: i32,
-    emit: Emit,
-) {
+pub extern "C" fn pb_draw(flags: i32, page: i32, unread: i32, count: i32, file: i32, emit: Emit) {
     let paired = flags & 1 != 0;
     let paused = flags & 2 != 0;
     let mac = flags & 4 != 0;
@@ -309,15 +301,22 @@ pub extern "C" fn pb_draw(
                     "从「设备」检查配对，或发送第一条消息。",
                 );
             } else {
-                for i in 0..(count - offset).clamp(0, 4) {
-                    n(200 + i, 10, 42, 151 + 63 * i, 516, 56, t.ink, t.inset, "");
+                // One native scrolling list. Both adapters virtualize the rows.
+                n(105, 10, 42, 151, 516, 252, t.ink, t.inset, "消息历史");
+                if count > 4 {
+                    small(123, 42, 421, 104, "回到最新");
+                    n(
+                        0,
+                        1,
+                        161,
+                        421,
+                        235,
+                        32,
+                        t.dim,
+                        t.card,
+                        "向下滚动查看更早消息",
+                    );
                 }
-            }
-            if offset > 0 {
-                small(123, 42, 421, 91, "较新")
-            }
-            if offset + 4 < count {
-                small(124, 141, 421, 91, "较早")
             }
             small(117, 421, 421, 136, "刷新并标已读");
         }
@@ -350,7 +349,7 @@ pub extern "C" fn pb_route(current: i32, id: i32) -> i32 {
         122 => 4,
         130 => 7,
         131 => 5,
-        200..=203 => 6,
+        105 => 6,
         _ => current,
     }
 }
@@ -359,7 +358,7 @@ mod tests {
     use super::*;
     #[test]
     fn routes() {
-        assert_eq!(pb_route(1, 201), 6);
+        assert_eq!(pb_route(1, 105), 6);
         assert_eq!(pb_route(6, 140), 3);
         assert_eq!(pb_route(3, 120), 1)
     }

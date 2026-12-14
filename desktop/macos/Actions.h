@@ -80,21 +80,44 @@
          if (self.panel.page == 4)
            [self paint];
        }];
-  [self run:@[ @"history", @"--latest", @"--limit", @"50" ]
-      input:nil
-       then:^(NSDictionary *r) {
-         if (self.epoch != epoch)
-           return;
-         if (r[@"error"]) {
-           [self feedback:describe(r[@"error"])];
-           return;
-         }
-         NSArray *list = [r[@"messages"] reverseObjectEnumerator].allObjects;
-         BOOL changed = ![self.panel.rows isEqual:list];
-         self.panel.rows = list;
-         if (self.panel.page == 1 && changed)
-           [self paint];
-       }];
+  [self loadHistory:HistoryLatest];
+}
+- (void)loadHistory:(int)load {
+  if (self.paused || !self.identity || (load && self.loadingEdge))
+    return;
+  BridgeHistory *h = self.panel.history;
+  int epoch = self.epoch, request = self.historyRequest;
+  NSMutableArray *args = [@[ @"history", @"--limit", @(HistoryBatch).stringValue ] mutableCopy];
+  if (load == HistoryLatest)
+    [args addObject:@"--latest"];
+  else {
+    self.loadingEdge = YES;
+    BOOL older = load == HistoryOlder;
+    NSDictionary *edge = older ? h.rows.lastObject : h.rows.firstObject;
+    [args addObjectsFromArray:@[ older ? @"--before" : @"--after", [edge[@"seq"] stringValue] ]];
+  }
+  [self run:args input:nil then:^(NSDictionary *r) {
+    if (self.historyRequest != request)
+      return;
+    if (load)
+      self.loadingEdge = NO;
+    if (self.epoch != epoch)
+      return;
+    if (r[@"error"]) {
+      [self feedback:describe(r[@"error"])];
+      return;
+    }
+    NSArray *list = [r[@"messages"] reverseObjectEnumerator].allObjects;
+    BOOL changed = [h merge:list load:load];
+    if (self.panel.page == 1 && ((changed && !load) ||
+        self.panel.unread != [self.prefs[@"unread"] intValue]))
+      [self paint];
+  }];
+}
+- (void)jumpToLatest {
+  self.historyRequest++;
+  self.loadingEdge = NO;
+  [self.panel.history jumpToLatest];
 }
 - (void)markRead {
   self.prefs[@"unread"] = @0;
@@ -163,7 +186,7 @@
            [self feedback:[NSString
                               stringWithFormat:@"已投递至 %@ 的信箱   ·   #%@",
                                                to, r[@"seq"]]];
-           p.offset = 0;
+           [self jumpToLatest];
            [self show];
          }
        }];
@@ -186,14 +209,13 @@
 }
 - (void)event:(int)idx {
   Panel *p = self.panel;
-  [self feedback:@""];
-  if (idx >= 200 && idx < 204) {
-    NSUInteger i = p.offset + idx - 200;
-    if (i >= p.rows.count)
-      return;
-    p.selected = p.rows[i];
-    [self markRead];
+  if (idx == HistoryOlder || idx == HistoryNewer) {
+    [self loadHistory:idx];
+    return;
   }
+  [self feedback:@""];
+  if (idx == 105)
+    [self markRead];
   if (idx == 140)
     p.replyTo = [self.identity[@"name"] isEqual:p.selected[@"from"]]
                     ? p.selected[@"to"]
@@ -262,9 +284,8 @@
     [self paint];
     break;
   case 123:
-  case 124:
-    p.offset = MAX(0, p.offset + (idx == 123 ? -4 : 4));
-    [self paint];
+    [self jumpToLatest];
+    [self loadHistory:HistoryLatest];
     break;
   case 132: {
     NSString *target =

@@ -232,6 +232,21 @@ def exercise(lab, count):
             cursor = page["next"]
             seen.extend(page["messages"])
         assert rows == seen
+        # Seek back from an exclusive (possibly missing) boundary. Combine
+        # both cursors so that no record outside the range can leak in.
+        before = cursor + 10
+        seen = []
+        while True:
+            page = run(actor, "history", "--before", before, "--after", 6, "--limit", 7)
+            assert page["before"] == before
+            batch = page["messages"]
+            if not batch:
+                break
+            assert 6 < batch[0]["seq"] <= batch[-1]["seq"] < before
+            before = batch[0]["seq"]
+            seen[:0] = batch
+        assert rows == seen
+        assert not run(actor, "history", "--before", 1)["messages"]
     print(
         f"PASS {count} concurrent sends, {sum('file' in r for r in rows)} files, "
         "8 workers, 12 same-ID races, pagination",

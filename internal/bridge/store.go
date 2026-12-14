@@ -292,12 +292,12 @@ func indexMessage(tx *bolt.Tx, m message) error {
 	}
 	return b.SetSequence(m.Seq)
 }
-func list(tx *bolt.Tx, a auth, inbox bool, peer string, after uint64, limit int, latest bool, reply uint64) ([]message, error) {
+func list(tx *bolt.Tx, a auth, inbox bool, q query) ([]message, error) {
 	if err := a.verify(tx, false); err != nil {
 		return nil, err
 	}
 	result := []message{}
-	if after == ^uint64(0) {
+	if q.After == ^uint64(0) {
 		return result, nil
 	}
 	kind := "h"
@@ -305,16 +305,21 @@ func list(tx *bolt.Tx, a auth, inbox bool, peer string, after uint64, limit int,
 		kind = "i"
 	}
 	prefix := route(kind, a.name)
-	if inbox && reply != 0 {
-		prefix = replies(a.name, reply)
+	if inbox && q.ReplyTo != 0 {
+		prefix = replies(a.name, q.ReplyTo)
 	}
 	c := tx.Bucket(routing).Cursor()
-	k, v := c.Seek(append(bytes.Clone(prefix), key(after+1)...))
+	var k, v []byte
 	step := c.Next
-	if latest {
-		// The first key of the next namespace sorts after every sequence.
+	reverse := q.Latest || q.Before != 0
+	if reverse {
 		end := bytes.Clone(prefix)
-		end[len(end)-1]++
+		if q.Before != 0 {
+			end = append(end, key(q.Before)...)
+		} else {
+			// The next namespace sorts after every sequence.
+			end[len(end)-1]++
+		}
 		k, _ = c.Seek(end)
 		if k == nil {
 			k, v = c.Last()
@@ -322,12 +327,14 @@ func list(tx *bolt.Tx, a auth, inbox bool, peer string, after uint64, limit int,
 			k, v = c.Prev()
 		}
 		step = c.Prev
+	} else {
+		k, v = c.Seek(append(bytes.Clone(prefix), key(q.After+1)...))
 	}
-	for ; bytes.HasPrefix(k, prefix) && len(result) < limit; k, v = step() {
-		if binary.BigEndian.Uint64(k[len(prefix):]) <= after {
+	for ; bytes.HasPrefix(k, prefix) && len(result) < q.Limit; k, v = step() {
+		if binary.BigEndian.Uint64(k[len(prefix):]) <= q.After {
 			break
 		}
-		if peer != "" && string(v) != peer {
+		if q.Peer != "" && string(v) != q.Peer {
 			continue
 		}
 		m, err := findMessage(tx, binary.BigEndian.Uint64(k[len(prefix):]))
@@ -337,12 +344,12 @@ func list(tx *bolt.Tx, a auth, inbox bool, peer string, after uint64, limit int,
 		if m.To != a.name && (inbox || m.From != a.name) {
 			return nil, code("corrupt_data")
 		}
-		if reply > 0 && m.ReplyTo != reply {
+		if q.ReplyTo > 0 && m.ReplyTo != q.ReplyTo {
 			continue
 		}
 		result = append(result, m)
 	}
-	if latest {
+	if reverse {
 		slices.Reverse(result)
 	}
 	return result, nil

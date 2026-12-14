@@ -28,6 +28,7 @@ static NSString *download(void) {
 }
 static NSString *describe(NSString *code) {
   NSDictionary *m = @{
+    @"upgrade_host" : @"请更新信箱主机以查看更早的消息",
     @"network_error" : @"无法连接，请检查主机和局域网",
     @"invalid_invite" : @"邀请无效、过期或已使用，请重新生成",
     @"untrusted_server" : @"证书不匹配，请核对邀请和系统时间",
@@ -141,7 +142,8 @@ static NSDictionary *invoke(NSArray *args, NSString *input) {
 @property(copy) NSString *permission;
 @property(strong) dispatch_queue_t queue;
 @property BOOL paused, polling, check, leaving;
-@property int epoch;
+@property int epoch, historyRequest;
+@property BOOL loadingEdge;
 @property(strong) Panel *panel;
 @property(strong) NSMenu *quick;
 @end

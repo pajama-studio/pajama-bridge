@@ -69,7 +69,7 @@ jobs:
           ./panel-test${{ matrix.ext }}
       - if: runner.os == 'macOS'
         run: go test -race ./...
-      - name: Verify silent Windows notification and callback flags
+      - name: Verify Windows history scrolling, silent notification and callbacks
         if: runner.os == 'Windows'
         shell: cmd
         run: |

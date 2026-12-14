@@ -35,6 +35,15 @@ fn run_job(job: i32, a: String, b: String, seq: u64) -> R<()> {
     };
     item(10, "", 1);
     let name = field(&v, "Name")?;
+    // Scrolling is read-only. Never advance the notification cursor here.
+    if job == 10 || job == 11 {
+        let query = if job == 10 {
+            json!({"limit":50, "before":seq})
+        } else {
+            json!({"limit":50, "after":seq})
+        };
+        return history(&v, name, query);
+    }
     let mut s = desktop::load(&dir)?;
     match job {
         2 => {
@@ -137,9 +146,19 @@ fn run_job(job: i32, a: String, b: String, seq: u64) -> R<()> {
             item(2, peer, 0)
         }
     }
+    history(&v, name, json!({"limit":50,"latest":true}))?;
     item(11, &labels.join("   ·   "), 0);
-    let history = net::call(&v, "history", &json!({"limit":50,"latest":true}))?;
-    for row in history["messages"].as_array().ok_or("bad_response")? {
+    Ok(())
+}
+
+fn history(v: &Value, name: &str, query: Value) -> R<()> {
+    let history = net::call(v, "history", &query)?;
+    for row in history["messages"]
+        .as_array()
+        .ok_or("bad_response")?
+        .iter()
+        .rev()
+    {
         let seq = number(row, "seq")?;
         let from = field(row, "from")?;
         let to = field(row, "to")?;
@@ -165,6 +184,7 @@ fn run_job(job: i32, a: String, b: String, seq: u64) -> R<()> {
 }
 fn localized(e: &str) -> &str {
     match e {
+        "upgrade_host" => "请更新信箱主机以查看更早的消息",
         "not_configured" => "尚未配对，请粘贴 Mac 生成的邀请",
         "invalid_invite" => "邀请无效、过期或已使用，请在主机重新生成",
         "untrusted_server" => "证书不匹配，请核对邀请与系统时间",

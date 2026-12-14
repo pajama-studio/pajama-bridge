@@ -81,7 +81,7 @@ func TestReplyIndexUpgrade(t *testing.T) {
 		}{
 			{"", 0, 255, false, 256}, {"other", 0, 255, true, 257}, {"", 256, 255, false, 257}, {"", 257, 255, false, 0}, {"", 0, 256, false, 0}, {"third", 0, 255, false, 0},
 		} {
-			ms, err := list(tx, a, true, tc.peer, tc.after, 1, tc.latest, tc.id)
+			ms, err := list(tx, a, true, query{Peer: tc.peer, After: tc.after, Limit: 1, Latest: tc.latest, ReplyTo: tc.id})
 			if err != nil {
 				return err
 			}
